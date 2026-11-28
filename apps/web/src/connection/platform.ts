@@ -62,6 +62,7 @@ import {
   type DesktopSecondaryBootstrapsRead,
 } from "./desktopLocal";
 import * as ConnectionStorage from "./storage";
+import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
 
@@ -842,6 +843,7 @@ const layerEnvironmentOwnedDataCleanup = Layer.succeed(
       return Effect.all(
         [
           Effect.sync(() => clearComposerDraftsEnvironment(environmentId)),
+          Effect.ignore(browserThreadTriageOutboxStore.clearEnvironment(environmentId)),
           Effect.promise(async () => {
             // `paApi` depends on this connection runtime.
             const [
