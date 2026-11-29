@@ -433,7 +433,7 @@ function PaModelListScreen({
                       className="min-h-[44px] flex-row items-center gap-2 border-b border-border-subtle px-4 py-2 active:bg-subtle"
                     >
                       <Text className="text-sm font-t3-medium text-foreground">
-                        <T>Provider</T>
+                        {gt("Provider")}
                       </Text>
                       <View className="flex-1" />
                       <Text className="text-sm text-foreground-muted" numberOfLines={1}>
