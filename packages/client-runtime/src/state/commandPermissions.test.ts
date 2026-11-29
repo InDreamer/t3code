@@ -37,7 +37,9 @@ import { createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
 
-vi.mock("./session.ts", () => ({
+vi.mock("./session.ts", async (importOriginal) => ({
+  isSessionRejectionFailure: (await importOriginal<typeof import("./session.ts")>())
+    .isSessionRejectionFailure,
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
 }));
 const sessions = Atom.family((_id: EnvironmentId) =>
@@ -279,13 +281,13 @@ describe("command permissions", () => {
     }),
   );
   it.effect(
-    "denies failed and unauthenticated sessions, but accepts a cached refreshing grant",
+    "reports a failed session lookup as unavailable, denies unauthenticated sessions, and accepts a cached refreshing grant",
     () =>
       Effect.gen(function* () {
         const registry = yield* setup;
         registry.set(sessions(env), AsyncResult.failure(Cause.fail("offline")));
         expect((yield* permissions.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
-          "EnvironmentAuthorizationError",
+          "EnvironmentRpcUnavailableError",
         );
         registry.set(sessions(env), AsyncResult.success({ ...grant(true), authenticated: false }));
         expect((yield* permissions.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
@@ -345,9 +347,10 @@ it.effect(
       const registry = yield* setup;
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       const git = createCommandPermissions(runtime, WS_METHODS.vcsInit);
-      expect((yield* git.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
-        AuthSourceControlWriteScope,
-      );
+      expect(yield* git.authorize(registry, env).pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthSourceControlWriteScope,
+      });
       registry.set(
         sessions(env),
         AsyncResult.success({
@@ -365,9 +368,10 @@ it.effect(
         threadId: ThreadId.make("thread"),
       };
       expect(registry.get(prepare.permissionAtom(env, input))).toBe(false);
-      expect((yield* prepare.authorize(registry, env, input).pipe(Effect.flip)).requiredScope).toBe(
-        AuthOrchestrationOperateScope,
-      );
+      expect(yield* prepare.authorize(registry, env, input).pipe(Effect.flip)).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredScope: AuthOrchestrationOperateScope,
+      });
       yield* prepare.authorize(registry, env, { ...input, threadId: undefined });
       registry.set(
         sessions(env),
@@ -554,9 +558,10 @@ it.effect("requires access management to answer a link request", () =>
     registry.set(sessions(env), AsyncResult.success(grant(true)));
     const answer = createCommandPermissions(runtime, WS_METHODS.peerLinksAnswerRequest);
     expect(registry.get(answer.permissionAtom(env))).toBe(false);
-    expect((yield* answer.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
-      AuthAccessWriteScope,
-    );
+    expect(yield* answer.authorize(registry, env).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthAccessWriteScope,
+    });
     registry.set(
       sessions(env),
       AsyncResult.success({
@@ -576,9 +581,10 @@ it.effect("requires thread operation to answer a feedback card", () =>
     registry.set(sessions(env), AsyncResult.success(grant(false)));
     const answer = createCommandPermissions(runtime, WS_METHODS.agentFeedbackAnswerRequest);
     expect(registry.get(answer.permissionAtom(env))).toBe(false);
-    expect((yield* answer.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
-      AuthOrchestrationOperateScope,
-    );
+    expect(yield* answer.authorize(registry, env).pipe(Effect.flip)).toMatchObject({
+      _tag: "EnvironmentAuthorizationError",
+      requiredPermission: AuthOrchestrationOperateScope,
+    });
     registry.set(sessions(env), AsyncResult.success(grant(true)));
     expect(registry.get(answer.permissionAtom(env))).toBe(true);
     yield* answer.authorize(registry, env);

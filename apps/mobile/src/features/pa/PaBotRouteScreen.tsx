@@ -350,11 +350,7 @@ function PaBotRoute({
                 </View>
               ) : null}
               {bot && view.readDenied ? (
-                <EmptyState
-                  title={gt("Could not load messages")}
-                  detail={gt("Could not connect to the bot session")}
-                  variant="plain"
-                />
+                <EmptyState title={gt("Could not load messages")} variant="plain" />
               ) : null}
               {bot && view.transcript.olderCursor !== null && !view.loadingMessages ? (
                 <View className="items-center gap-1 pb-3">
@@ -434,36 +430,40 @@ function PaBotRoute({
                 </View>
               ) : null}
             </View>
-            {view.timelineItems.map((item) => {
-              switch (item.kind) {
-                case "user":
-                  return (
-                    <PaUserMessageRow
-                      key={item.id}
-                      message={item.message}
-                      environmentId={environmentId}
-                    />
-                  );
-                case "work-group":
-                  return <PaWorkGroupRow key={item.id} steps={item.steps} />;
-                case "assistant":
-                  return (
-                    <PaAssistantMessageRow
-                      key={item.id}
-                      text={item.message.text}
-                      timestamp={item.message.timestamp}
-                      showMeta={!item.isCommentary}
-                      commentary={item.isCommentary}
-                      truncated={item.message.truncated === true}
-                    />
-                  );
-                case "compaction":
-                  return <PaCompactionRow key={item.id} message={item.message} />;
-                case "system-output":
-                  return <PaSystemOutputRow key={item.id} message={item.message} />;
-              }
-            })}
-            {view.hasLiveTurn ? <PaLiveTurnView liveTurn={view.liveTurn} /> : null}
+            {view.readDenied
+              ? null
+              : view.timelineItems.map((item) => {
+                  switch (item.kind) {
+                    case "user":
+                      return (
+                        <PaUserMessageRow
+                          key={item.id}
+                          message={item.message}
+                          environmentId={environmentId}
+                        />
+                      );
+                    case "work-group":
+                      return <PaWorkGroupRow key={item.id} steps={item.steps} />;
+                    case "assistant":
+                      return (
+                        <PaAssistantMessageRow
+                          key={item.id}
+                          text={item.message.text}
+                          timestamp={item.message.timestamp}
+                          showMeta={!item.isCommentary}
+                          commentary={item.isCommentary}
+                          truncated={item.message.truncated === true}
+                        />
+                      );
+                    case "compaction":
+                      return <PaCompactionRow key={item.id} message={item.message} />;
+                    case "system-output":
+                      return <PaSystemOutputRow key={item.id} message={item.message} />;
+                  }
+                })}
+            {view.hasLiveTurn && !view.readDenied ? (
+              <PaLiveTurnView liveTurn={view.liveTurn} />
+            ) : null}
           </NativeScrollView>
         </PaMessageTimeContext>
         {bot && showComposer ? (

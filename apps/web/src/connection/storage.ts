@@ -1141,7 +1141,18 @@ export const layer = Layer.effectContext(
 
     const paCacheStore: NonNullable<typeof PaCacheStore.Service> = {
       load: (environmentId, key) => queryStore.load(environmentId, `pa:${key}`),
-      save: (environmentId, key, payload) => queryStore.save(environmentId, `pa:${key}`, payload),
+      save: (environmentId, key, payload) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) =>
+            withDatabase(database, (opened) =>
+              saveQueryOnConnection(opened, environmentId, `pa:${key}`, payload, now),
+            ),
+          ),
+          Effect.as(true),
+          Effect.catch(() =>
+            Effect.logWarning("Offline PA cache database save failed").pipe(Effect.as(false)),
+          ),
+        ),
       remove: (environmentId, key) =>
         removeDatabaseValue(
           database,

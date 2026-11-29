@@ -82,7 +82,11 @@ export function sessionDeniesScope(
 }
 
 function isSessionRejection(cause: Cause.Cause<unknown>): boolean {
-  const error = Option.getOrNull(Cause.findErrorOption(cause));
+  return isSessionRejectionFailure(Option.getOrNull(Cause.findErrorOption(cause)));
+}
+
+/** A session lookup error meaning the host rejected the credential, not a transport failure. */
+export function isSessionRejectionFailure(error: unknown): boolean {
   if (isUndeclaredStatusError(error)) {
     return error.status === 401 || error.status === 403;
   }

@@ -23,11 +23,12 @@ export class PaCacheStore extends Context.Reference<{
     environmentId: EnvironmentId,
     key: string,
   ) => Effect.Effect<Option.Option<string>>;
+  /** Succeeds with `false` when the write did not land, so a caller never records it as saved. */
   readonly save: (
     environmentId: EnvironmentId,
     key: string,
     payload: string,
-  ) => Effect.Effect<void>;
+  ) => Effect.Effect<boolean>;
   readonly remove: (environmentId: EnvironmentId, key: string) => Effect.Effect<void>;
   readonly removePrefix: (environmentId: EnvironmentId, prefix: string) => Effect.Effect<void>;
 } | null>("@t3tools/client-runtime/PaCacheStore", {
@@ -91,10 +92,11 @@ export interface PaCachedRosterData {
 
 export interface PaEnvironmentCache {
   readonly loadRoster: (environmentId: EnvironmentId) => Promise<PaCachedRosterData | null>;
+  /** Resolves `false` when the roster was not written (a failed write or a superseded generation). */
   readonly saveRoster: (
     environmentId: EnvironmentId,
     data: Omit<PaCachedRosterData, "savedAt">,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   readonly removeEnvironment: (environmentId: EnvironmentId) => Promise<void>;
   readonly loadSession: (
     environmentId: EnvironmentId,
@@ -163,7 +165,7 @@ export function createPaEnvironmentCache<R, E>(
       return run(
         Effect.gen(function* () {
           const store = yield* PaCacheStore;
-          if (store === null) return;
+          if (store === null) return false;
           const savedAt = yield* Clock.currentTimeMillis;
           const payload = yield* encodeStoredPaRoster({
             schemaVersion: PA_CACHE_SCHEMA_VERSION,
@@ -173,10 +175,12 @@ export function createPaEnvironmentCache<R, E>(
             lastBotId: data.lastBotId,
             savedAt,
           });
-          if (generationOf(environmentId) !== gen) return;
-          yield* store.save(environmentId, paRosterCacheKey(), payload);
-        }).pipe(Effect.ignore),
-        undefined,
+          if (generationOf(environmentId) !== gen) return false;
+          const saved = yield* store.save(environmentId, paRosterCacheKey(), payload);
+          // A clear that lands mid-write must not let the caller record the roster as persisted.
+          return saved && generationOf(environmentId) === gen;
+        }).pipe(Effect.orElseSucceed(() => false)),
+        false,
       );
     },
     removeEnvironment(environmentId) {

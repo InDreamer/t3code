@@ -771,6 +771,8 @@ export const PaStreamEvent = Schema.Union([
     pageUnchanged: Schema.optionalKey(Schema.Boolean),
     /** Negotiated protocol version spoken by the server for this attach snapshot (e.g. 3). */
     protocolVersion: Schema.optionalKey(Schema.Int),
+    /** The error that ended the last turn while this client was away, if one did. */
+    lastError: Schema.optionalKey(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({
     type: Schema.Literal("queue.updated"),

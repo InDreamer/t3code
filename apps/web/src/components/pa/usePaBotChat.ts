@@ -39,12 +39,16 @@ interface WebPaChatBinding {
   handlers: WebPaChatHandlers;
 }
 
+/**
+ * `paApi` targets whichever environment is primary when it runs (waiting for one while none is),
+ * so a controller bound to another or to none must refuse rather than reach the next primary.
+ */
 function assertPrimaryMatches(environmentId: EnvironmentId | null): void {
-  if (environmentId === null) {
+  const primary = readPrimaryEnvironmentId();
+  if (environmentId === null || primary === null) {
     throw new PaError({ reason: "Unavailable", message: "Not connected to the server yet" });
   }
-  const primary = readPrimaryEnvironmentId();
-  if (primary !== null && primary !== environmentId) {
+  if (primary !== environmentId) {
     throw new PaError({ reason: "Unavailable", message: "Environment changed" });
   }
 }
@@ -184,6 +188,15 @@ onWebPaBotsRemoved((environmentId, botId) => {
     disposeChatKey(key, chat);
   }
 });
+
+/** A settings save elsewhere: the open chat for this Bot reads its model settings again. */
+export function bumpWebPaBotSettings(botId: string): void {
+  const environmentId = readPrimaryEnvironmentId();
+  for (const [key, chat] of activeChats) {
+    const [envId, entryBotId]: [string | null, string, number, number] = JSON.parse(key);
+    if (envId === environmentId && entryBotId === botId) chat.bumpSettings();
+  }
+}
 
 export function clearPaBotChatsEnvironment(environmentId: string): void {
   if (environmentId.trim().length > 0) {

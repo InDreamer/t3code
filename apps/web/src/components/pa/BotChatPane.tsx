@@ -64,7 +64,6 @@ export function BotChatPane({
   bot,
   capabilities,
   selectedSessionId,
-  settingsVersion = 0,
   obscured = false,
   onSelectSession,
   onOpenSettings,
@@ -74,7 +73,6 @@ export function BotChatPane({
   readonly capabilities: PaCapabilities | null;
   readonly selectedSessionId: string | null;
   readonly obscured?: boolean;
-  readonly settingsVersion?: number;
   readonly onSelectSession: (sessionId: string) => void;
   readonly onOpenSettings: () => void;
   readonly onActivity: (patch?: { running?: true; awaiting?: true }) => void;
@@ -93,11 +91,6 @@ export function BotChatPane({
   const readDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationReadScope);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [modelPicker, setModelPicker] = useState({ open: false, query: "" });
-  const [sessionReasoningOverride, setSessionReasoningOverride] = useState<{
-    readonly sessionId: string;
-    readonly effort: string;
-    readonly settingsVersion: number;
-  } | null>(null);
 
   const stableSelectSession = useStableCallback(onSelectSession);
   const stableOnActivity = useStableCallback(onActivity);
@@ -344,12 +337,9 @@ export function BotChatPane({
 
   const controllerReasoning = activeSessionId ? state.sessionReasoning[activeSessionId] : undefined;
   const liveReasoningEffort =
-    sessionReasoningOverride?.sessionId === activeSessionId &&
-    sessionReasoningOverride.settingsVersion === settingsVersion
-      ? sessionReasoningOverride.effort
-      : controllerReasoning?.settingsVersion === state.settingsVersion
-        ? controllerReasoning.effort
-        : null;
+    controllerReasoning?.settingsVersion === state.settingsVersion
+      ? controllerReasoning.effort
+      : null;
 
   const scrollToEndSummary = summarizePaLiveActivity(liveTurn, m);
 
@@ -513,7 +503,8 @@ export function BotChatPane({
               </div>
             ) : null}
 
-            {!view.loadingMessages &&
+            {!view.readDenied &&
+            !view.loadingMessages &&
             (transcript.olderCursor !== null || olderForSession?.error) ? (
               <div className="flex flex-col gap-1.5 pb-2">
                 {transcript.olderCursor !== null ? (
@@ -540,38 +531,44 @@ export function BotChatPane({
               </div>
             ) : null}
 
-            {timelineItems.map((item) => {
-              switch (item.kind) {
-                case "user":
-                  return (
-                    <PaUserMessageRow
-                      key={item.id}
-                      message={item.message}
-                      environmentId={environmentId}
-                    />
-                  );
-                case "work-group":
-                  return (
-                    <PaWorkGroupRow key={item.id} steps={item.steps} timestamp={item.timestamp} />
-                  );
-                case "assistant":
-                  return (
-                    <PaAssistantMessageRow
-                      key={item.id}
-                      text={item.message.text}
-                      timestamp={item.message.timestamp}
-                      alwaysShowMeta={item.isLatestAssistant && !hasLiveTurn}
-                      commentary={item.isCommentary}
-                    />
-                  );
-                case "compaction":
-                  return <PaCompactionRow key={item.id} message={item.message} />;
-                case "system-output":
-                  return <PaSystemOutputRow key={item.id} message={item.message} />;
-              }
-            })}
+            {view.readDenied
+              ? null
+              : timelineItems.map((item) => {
+                  switch (item.kind) {
+                    case "user":
+                      return (
+                        <PaUserMessageRow
+                          key={item.id}
+                          message={item.message}
+                          environmentId={environmentId}
+                        />
+                      );
+                    case "work-group":
+                      return (
+                        <PaWorkGroupRow
+                          key={item.id}
+                          steps={item.steps}
+                          timestamp={item.timestamp}
+                        />
+                      );
+                    case "assistant":
+                      return (
+                        <PaAssistantMessageRow
+                          key={item.id}
+                          text={item.message.text}
+                          timestamp={item.message.timestamp}
+                          alwaysShowMeta={item.isLatestAssistant && !hasLiveTurn}
+                          commentary={item.isCommentary}
+                        />
+                      );
+                    case "compaction":
+                      return <PaCompactionRow key={item.id} message={item.message} />;
+                    case "system-output":
+                      return <PaSystemOutputRow key={item.id} message={item.message} />;
+                  }
+                })}
 
-            {hasLiveTurn ? <PaLiveTurnView liveTurn={liveTurn} /> : null}
+            {hasLiveTurn && !view.readDenied ? <PaLiveTurnView liveTurn={liveTurn} /> : null}
 
             <div ref={bottomRef} aria-hidden style={{ height: composerHeight + 20 }} />
           </div>
@@ -640,12 +637,8 @@ export function BotChatPane({
             modelQuery={modelPicker.query}
             onModelQueryChange={(query) => setModelPicker((prev) => ({ ...prev, query }))}
             liveReasoningEffort={liveReasoningEffort}
-            modelRefreshVersion={settingsVersion}
-            onReasoningChanged={(effort) => {
-              if (!activeSessionId) return;
-              setSessionReasoningOverride({ sessionId: activeSessionId, effort, settingsVersion });
-              chat.setReasoning(activeSessionId, effort);
-            }}
+            modelRefreshVersion={state.settingsVersion}
+            onReasoningChanged={(effort) => chat.setReasoning(activeSessionId, effort)}
             onModelChanged={(model, targetSessionId) => {
               if (capabilities?.models.scope === "session" && targetSessionId) {
                 chat.patchSession(targetSessionId, { model });

@@ -608,6 +608,7 @@ export function reducePaStreamEvent(
           phase: event.running ? "running" : "idle",
           startedAt: event.running ? (state.startedAt ?? nowMs) : null,
           openRequests: event.openRequests,
+          error: event.lastError ?? null,
         };
       }
       return {
@@ -616,7 +617,7 @@ export function reducePaStreamEvent(
         phase: event.running ? "running" : state.phase === "settling" ? "settling" : "idle",
         startedAt: event.running ? (state.startedAt ?? nowMs) : state.startedAt,
         openRequests: event.openRequests,
-        error: null,
+        error: event.lastError ?? null,
       };
     }
 

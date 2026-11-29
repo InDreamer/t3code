@@ -1085,14 +1085,21 @@ export function makePaService(options: {
                 const latestPage = input.latestPage;
                 let detached = false;
                 let bootstrapping = latestPage !== undefined;
-                let attachSnapshotSeen = false;
+                let bootstrapSnapshot: Extract<PaStreamEvent, { type: "snapshot" }> | null = null;
                 let maxHeldAfter = subscriberBuffer;
                 let pageFiber: Fiber.Fiber<void, never> | null = null;
                 const heldBeforeSnapshot: PaStreamEvent[] = [];
                 const heldAfterSnapshot: PaStreamEvent[] = [];
 
+                const releaseBootstrap = () => {
+                  bootstrapSnapshot = null;
+                  heldBeforeSnapshot.length = 0;
+                  heldAfterSnapshot.length = 0;
+                };
+
                 const failLagging = () => {
                   detached = true;
+                  releaseBootstrap();
                   if (pageFiber) {
                     const active = pageFiber;
                     pageFiber = null;
@@ -1133,24 +1140,40 @@ export function makePaService(options: {
                   post: ReadonlyArray<PaStreamEvent>,
                 ) => {
                   bootstrapping = false;
-                  for (const event of pre) if (!emit(event)) return;
-                  if (!emit(snapshot)) return;
-                  for (const event of post) if (!emit(event)) return;
+                  const events = [...pre, snapshot, ...post];
+                  releaseBootstrap();
+                  for (const event of events) if (!emit(event)) return;
                 };
 
                 const handleAttachSnapshot = (
                   event: Extract<PaStreamEvent, { type: "snapshot" }>,
                 ) => {
                   if (detached) return;
-                  const stamped = tagSnapshot(event);
+                  const lastTerminalIndex = heldBeforeSnapshot.findLastIndex(
+                    (entry) => entry.type === "turn.completed" || entry.type === "error",
+                  );
+                  const lastTerminal = heldBeforeSnapshot[lastTerminalIndex];
+                  // A page cannot carry an engine error, so the snapshot does if no turn followed it.
+                  const detachedError =
+                    !event.running &&
+                    !heldBeforeSnapshot
+                      .slice(lastTerminalIndex + 1)
+                      .some((entry) => entry.type === "turn.started")
+                      ? lastTerminal?.type === "error"
+                        ? lastTerminal.message
+                        : lastTerminal?.type === "turn.completed" && lastTerminal.status === "error"
+                          ? (lastTerminal.error ?? null)
+                          : null
+                      : null;
+                  const stamped: Extract<PaStreamEvent, { type: "snapshot" }> = {
+                    ...tagSnapshot(event),
+                    ...(detachedError ? { lastError: detachedError } : {}),
+                  };
                   if (!bootstrapping) {
                     emit(stamped);
                     return;
                   }
-                  attachSnapshotSeen = true;
-                  const lastTerminalIndex = heldBeforeSnapshot.findLastIndex(
-                    (entry) => entry.type === "turn.completed" || entry.type === "error",
-                  );
+                  bootstrapSnapshot = stamped;
                   const sawReplayTerminal = lastTerminalIndex >= 0;
                   const needsPage =
                     input.resumeToken === undefined ||
@@ -1163,22 +1186,25 @@ export function makePaService(options: {
                   const limit = latestPage?.limit ?? INITIAL_SUBSCRIBE_MESSAGE_LIMIT;
                   const knownPageTag = latestPage?.knownPageTag;
                   // Keep non-turn-scoped events (command notices, title/model updates) even when
-                  // earlier turns are superseded by the bundled latest page.
+                  // earlier turns are superseded by the bundled latest page. A replayed snapshot is
+                  // dropped too: arriving first, it would advance the resume token past the page.
                   const pre = sawReplayTerminal
                     ? heldBeforeSnapshot.filter(
                         (entry, idx) =>
-                          idx > lastTerminalIndex ||
-                          entry.type === "notice" ||
-                          entry.type === "session.updated",
+                          entry.type !== "snapshot" &&
+                          (idx > lastTerminalIndex ||
+                            entry.type === "notice" ||
+                            entry.type === "session.updated"),
                       )
                     : heldBeforeSnapshot;
-                  maxHeldAfter = Math.max(0, subscriberBuffer - heldBeforeSnapshot.length - 1);
+                  // Room for held replay, the snapshot, held live events and one overflow event.
+                  maxHeldAfter = Math.max(0, subscriberBuffer - heldBeforeSnapshot.length - 2);
                   pageFiber = runFork(
                     readMessagesPage(instance, agentRef, botId, input.sessionId, { limit }).pipe(
                       Effect.match({
                         onSuccess: (page) => {
                           pageFiber = null;
-                          if (detached) return;
+                          if (detached || !bootstrapping) return;
                           const pageTag = page.pageTag ?? computePaPageTag(page);
                           const enrichedSnapshot: Extract<PaStreamEvent, { type: "snapshot" }> =
                             knownPageTag !== undefined && knownPageTag === pageTag
@@ -1188,7 +1214,7 @@ export function makePaService(options: {
                         },
                         onFailure: () => {
                           pageFiber = null;
-                          if (detached) return;
+                          if (detached || !bootstrapping) return;
                           // On a history read failure, still deliver the live snapshot so the client falls back.
                           flushBootstrap(heldBeforeSnapshot, stamped, heldAfterSnapshot);
                         },
@@ -1207,12 +1233,22 @@ export function makePaService(options: {
                             emit(event);
                             return;
                           }
-                          if (!attachSnapshotSeen) {
+                          if (!bootstrapSnapshot) {
                             heldBeforeSnapshot.push(event);
                             return;
                           }
                           if (heldAfterSnapshot.length >= maxHeldAfter) {
-                            failLagging();
+                            // Too much happened while the page was read: drop the page and let the
+                            // client read history itself, instead of reconnecting into the same race.
+                            if (pageFiber) {
+                              const active = pageFiber;
+                              pageFiber = null;
+                              runFork(Fiber.interrupt(active));
+                            }
+                            flushBootstrap(heldBeforeSnapshot, bootstrapSnapshot, [
+                              ...heldAfterSnapshot,
+                              event,
+                            ]);
                             return;
                           }
                           heldAfterSnapshot.push(event);
@@ -1220,6 +1256,7 @@ export function makePaService(options: {
                         onAttachSnapshot: handleAttachSnapshot,
                         onFail: (error) => {
                           detached = true;
+                          releaseBootstrap();
                           if (pageFiber) {
                             const active = pageFiber;
                             pageFiber = null;
@@ -1236,6 +1273,7 @@ export function makePaService(options: {
                     Effect.sync(() => {
                       detached = true;
                       detach();
+                      releaseBootstrap();
                       if (pageFiber) {
                         const active = pageFiber;
                         pageFiber = null;

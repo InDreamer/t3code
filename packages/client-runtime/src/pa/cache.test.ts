@@ -22,6 +22,7 @@ function makeMemoryCacheHarness() {
     save: (environmentId, key, payload) =>
       Effect.sync(() => {
         entries.set(keyOf(environmentId, key), payload);
+        return true;
       }),
     remove: (environmentId, key) =>
       Effect.sync(() => {
@@ -156,7 +157,7 @@ describe("PaCacheStore & createPaEnvironmentCache", () => {
     const gate = Promise.withResolvers<Option.Option<string>>();
     const store: NonNullable<typeof PaCacheStore.Service> = {
       load: () => Effect.promise(() => gate.promise),
-      save: () => Effect.void,
+      save: () => Effect.succeed(true),
       remove: () => Effect.void,
       removePrefix: () => Effect.void,
     };

@@ -14,9 +14,12 @@ export const layer = Layer.effect(
           .loadCache(environmentId, "pa", `v1:${key}`)
           .pipe(Effect.catch(() => Effect.succeedNone)),
       save: (environmentId, key, payload) =>
-        database
-          .saveCache(environmentId, "pa", `v1:${key}`, 1, payload)
-          .pipe(Effect.catch(() => Effect.logWarning("Offline PA cache database save failed"))),
+        database.saveCache(environmentId, "pa", `v1:${key}`, 1, payload).pipe(
+          Effect.as(true),
+          Effect.catch(() =>
+            Effect.logWarning("Offline PA cache database save failed").pipe(Effect.as(false)),
+          ),
+        ),
       remove: (environmentId, key) =>
         database.removeCache(environmentId, "pa", `v1:${key}`).pipe(Effect.ignore),
       removePrefix: (environmentId, prefix) =>
