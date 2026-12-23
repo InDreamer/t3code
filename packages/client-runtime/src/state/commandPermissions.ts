@@ -8,9 +8,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { scopeRequiredError } from "../rpc/client.ts";
-import { createEnvironmentSessionAtoms } from "./session.ts";
+import { translatableMessage } from "../errors/translatable.ts";
+import { EnvironmentRpcUnavailableError, scopeRequiredError } from "../rpc/client.ts";
+import { createEnvironmentSessionAtoms, isSessionRejectionFailure } from "./session.ts";
 
 function makeCommandPermissions<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -52,11 +54,22 @@ function makeCommandPermissions<R, E>(
             suspendOnWaiting: false,
           }).pipe(
             Effect.timeoutOption(6_000),
-            Effect.orElseSucceed(() => Option.none<AuthSessionState>()),
+            Effect.catch((error) =>
+              isSessionRejectionFailure(error)
+                ? Effect.fail(scopeRequiredError(scopes[0]!))
+                : Effect.succeed(Option.none<AuthSessionState>()),
+            ),
           );
-          const missing = scopes.find(
-            (scope) => Option.isNone(session) || !sessionGrantsScope(session.value, scope),
-          );
+          // An unresolved session is a connection problem, not a denial: callers keep their data.
+          if (Option.isNone(session)) {
+            return yield* new EnvironmentRpcUnavailableError({
+              environmentId,
+              ...translatableMessage(
+                msg("Environment {environmentId} is not connected.", { environmentId }),
+              ),
+            });
+          }
+          const missing = scopes.find((scope) => !sessionGrantsScope(session.value, scope));
           if (missing !== undefined) return yield* scopeRequiredError(missing);
         }),
       );

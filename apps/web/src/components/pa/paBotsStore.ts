@@ -37,7 +37,6 @@ interface PaBotsStoreSnapshot {
   readonly loading: boolean;
   readonly refreshing: boolean;
   readonly error: string | null;
-  readonly nowMs: number;
   readonly lastBotId: string | null;
   readonly createOpen: boolean;
   readonly settingsBotId: string | null;
@@ -50,7 +49,6 @@ const INITIAL_SNAPSHOT: PaBotsStoreSnapshot = {
   loading: true,
   refreshing: false,
   error: null,
-  nowMs: Date.now(),
   lastBotId: null,
   createOpen: false,
   settingsBotId: null,
@@ -64,6 +62,9 @@ let loadInFlight: Promise<void> | null = null;
 let ownerEnvironmentId: EnvironmentId | null = null;
 let hydratedEnvironmentId: EnvironmentId | null = null;
 const lastSessionsByEnvironment = new Map<string, Record<string, string>>();
+/** What was last written per environment, so an unchanged roster is not rewritten every refresh. */
+const persistedRosters = new Map<string, { readonly fingerprint: string; readonly at: number }>();
+const ROSTER_RESAVE_MS = 60 * 60 * 1_000;
 const listeners = new Set<() => void>();
 
 function emit(next: PaBotsStoreSnapshot) {
@@ -91,21 +92,30 @@ function syncOwnerEnvironment(environmentId: EnvironmentId | null) {
   hasLoadedOnce = false;
   rosterRevision += 1;
   loadInFlight = null;
-  emit({ ...INITIAL_SNAPSHOT, nowMs: Date.now() });
+  emit(INITIAL_SNAPSHOT);
 }
 
 function persistRoster(environmentId: EnvironmentId | null = ownerEnvironmentId) {
   if (!environmentId || ownerEnvironmentId !== environmentId || !hasLoadedOnce || snapshot.stale) {
     return;
   }
-  const lastSessionByBot = lastSessionsByEnvironment.get(environmentId) ?? {};
-  void paCache
-    ?.saveRoster(environmentId, {
-      result: { instances: snapshot.instances, bots: snapshot.bots },
-      lastSessionByBot,
-      lastBotId: snapshot.lastBotId,
-    })
-    .catch(() => undefined);
+  if (!paCache) return;
+  const data = {
+    result: { instances: snapshot.instances, bots: snapshot.bots },
+    lastSessionByBot: lastSessionsByEnvironment.get(environmentId) ?? {},
+    lastBotId: snapshot.lastBotId,
+  };
+  const fingerprint = JSON.stringify(data);
+  const now = Date.now();
+  const persisted = persistedRosters.get(environmentId);
+  if (persisted?.fingerprint === fingerprint && now - persisted.at < ROSTER_RESAVE_MS) return;
+  // Recorded only once written: a failed write must not suppress the next attempt.
+  void paCache.saveRoster(environmentId, data).then(
+    (saved) => {
+      if (saved) persistedRosters.set(environmentId, { fingerprint, at: now });
+    },
+    () => undefined,
+  );
 }
 
 /** Restores the last confirmed PA roster from IndexedDB so refresh paints bots at once. */
@@ -124,19 +134,50 @@ function hydratePaBotsFromCache(environmentId = readPrimaryEnvironmentId()): voi
       ) {
         return;
       }
+      const removedBotIds = new Set<string>();
+      let restoredOffline = false;
+      if (hasLoadedOnce) {
+        // The live roster won the race: bots it no longer lists on an online instance are gone.
+        const onlineInstances = new Set(
+          snapshot.instances
+            .filter((instance) => instance.online)
+            .map((instance) => instance.instanceId),
+        );
+        const liveIds = new Set(snapshot.bots.map((bot) => bot.botId));
+        for (const bot of cached.result.bots) {
+          if (onlineInstances.has(bot.instanceId) && !liveIds.has(bot.botId)) {
+            removedBotIds.add(bot.botId);
+            notifyBotRemoved(environmentId, bot.botId);
+            void paCache?.removeBotSessions(environmentId, bot.botId).catch(() => undefined);
+          }
+        }
+        // ...but an offline instance cannot list its bots, so the cached ones still stand.
+        if (snapshot.instances.some((instance) => !instance.online)) {
+          const bots = reconcilePaRoster(cached.result.bots, {
+            instances: snapshot.instances,
+            bots: snapshot.bots,
+          });
+          if (JSON.stringify(bots) !== JSON.stringify(snapshot.bots)) {
+            restoredOffline = true;
+            emit({ ...snapshot, bots });
+          }
+        }
+      }
+      const remembered = Object.fromEntries(
+        Object.entries(cached.lastSessionByBot).filter(([botId]) => !removedBotIds.has(botId)),
+      );
       const existing = lastSessionsByEnvironment.get(environmentId) ?? {};
-      lastSessionsByEnvironment.set(environmentId, {
-        ...cached.lastSessionByBot,
-        ...existing,
-      });
-      if (hasLoadedOnce) return;
+      lastSessionsByEnvironment.set(environmentId, { ...remembered, ...existing });
+      if (hasLoadedOnce) {
+        if (restoredOffline) persistRoster(environmentId);
+        return;
+      }
       emit({
         ...snapshot,
         instances: cached.result.instances,
         bots: cached.result.bots,
         loading: false,
         error: null,
-        nowMs: cached.savedAt,
         lastBotId: snapshot.lastBotId ?? cached.lastBotId,
         stale: true,
       });
@@ -167,6 +208,7 @@ export function getRememberedPaBotSession(environmentId: string, botId: string):
 export function clearPaBotsEnvironment(environmentId: EnvironmentId): void {
   paCache?.bumpEnvironmentGeneration(environmentId);
   lastSessionsByEnvironment.delete(environmentId);
+  persistedRosters.delete(environmentId);
   const primary = readPrimaryEnvironmentId();
   if (
     ownerEnvironmentId !== environmentId &&
@@ -180,7 +222,7 @@ export function clearPaBotsEnvironment(environmentId: EnvironmentId): void {
   hasLoadedOnce = false;
   rosterRevision += 1;
   loadInFlight = null;
-  emit({ ...INITIAL_SNAPSHOT, nowMs: Date.now() });
+  emit(INITIAL_SNAPSHOT);
 }
 
 export function loadPaBots(quiet: boolean, background = false): Promise<void> {
@@ -234,7 +276,6 @@ export function loadPaBots(quiet: boolean, background = false): Promise<void> {
         loading: false,
         refreshing: false,
         error: null,
-        nowMs: Date.now(),
         stale: false,
       });
       if (targetEnvId) persistRoster(targetEnvId);
@@ -253,6 +294,7 @@ export function loadPaBots(quiet: boolean, background = false): Promise<void> {
         if (targetEnvId) {
           paCache?.bumpEnvironmentGeneration(targetEnvId);
           lastSessionsByEnvironment.delete(targetEnvId);
+          persistedRosters.delete(targetEnvId);
           for (const bot of previousBots) {
             notifyBotRemoved(targetEnvId, bot.botId);
           }

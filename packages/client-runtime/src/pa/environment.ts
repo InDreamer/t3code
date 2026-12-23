@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { subscribeDynamic, type EnvironmentUnaryRpcTag } from "../rpc/client.ts";
+import { subscribeDynamicWithInput, type EnvironmentUnaryRpcTag } from "../rpc/client.ts";
 import { followStreamInEnvironment } from "../state/environmentStreams.ts";
 import { createEnvironmentRpcCommand, provideAtomRuntime } from "../state/runtime.ts";
 
@@ -85,6 +85,13 @@ export function paSessionEvents(
 ) {
   let resumeToken: string | undefined = follower.initialResumeToken;
   let refusedForGood = false;
+  // A v3 attempt replays missed events before its snapshot, which may still drop a superseded
+  // completion for the bundled page: replay is held until that attempt's snapshot (any version)
+  // arrives, delivered just ahead of it, and dropped if the attempt ends first. Only the
+  // snapshot and what follows it advance the token.
+  const bootstrappedAttempts = new WeakSet<PaSubscribeSessionInput>();
+  const pendingPreSnapshot = new WeakMap<PaSubscribeSessionInput, PaStreamEvent[]>();
+  const preSnapshotReplay = new WeakSet<PaStreamEvent>();
   const input = (): PaSubscribeSessionInput => {
     const latestPage = follower.latestPage
       ? (() => {
@@ -110,7 +117,7 @@ export function paSessionEvents(
     Effect.gen(function* () {
       if (refusedForGood) return Stream.empty;
       const refused = yield* Deferred.make<void>();
-      return subscribeDynamic(WS_METHODS.paSubscribeSession, () => Effect.sync(input), {
+      return subscribeDynamicWithInput(WS_METHODS.paSubscribeSession, () => Effect.sync(input), {
         retryExpectedFailureAfter: "1 second",
         onExpectedFailure: (cause) =>
           Effect.suspend(() => {
@@ -121,12 +128,29 @@ export function paSessionEvents(
             refusedForGood = true;
             return Deferred.succeed(refused, undefined);
           }),
-      }).pipe(Stream.interruptWhen(Deferred.await(refused)));
+      }).pipe(
+        Stream.map(([attempt, event]): ReadonlyArray<PaStreamEvent> => {
+          if (attempt.protocolVersion !== 3 || bootstrappedAttempts.has(attempt)) return [event];
+          const pending = pendingPreSnapshot.get(attempt) ?? [];
+          if (event.type !== "snapshot") {
+            preSnapshotReplay.add(event);
+            pending.push(event);
+            pendingPreSnapshot.set(attempt, pending);
+            return [];
+          }
+          bootstrappedAttempts.add(attempt);
+          pendingPreSnapshot.delete(attempt);
+          return [...pending, event];
+        }),
+        Stream.flattenIterable,
+        Stream.interruptWhen(Deferred.await(refused)),
+      );
     }),
   );
   const deliver = (event: PaStreamEvent) =>
     Effect.sync(() => {
       follower.onEvent(event);
+      if (preSnapshotReplay.has(event)) return;
       resumeToken = event.resumeToken;
       follower.onResumeToken?.(event.resumeToken);
     });

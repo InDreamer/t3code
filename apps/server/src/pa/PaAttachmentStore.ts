@@ -95,19 +95,23 @@ export class PaAttachmentStore {
     return `${botId}\u0000${sessionId}`;
   }
 
-  private file(botId: string, sessionId: string) {
-    const dir = NodePath.join(this.stateDir, "pa-attachments", digest(botId));
-    const key = digest(sessionId);
-    const file = NodePath.join(dir, key + ".json");
-    // Journals written before per-bot cleanup used a flat, opaque composite key.
-    const legacy = NodePath.join(
-      NodePath.dirname(dir),
-      digest(JSON.stringify([botId, sessionId])) + ".json",
-    );
+  /** Journals written before per-bot cleanup used a flat, opaque composite key. */
+  private migrateLegacyJournal(botId: string, sessionId: string) {
+    const base = NodePath.join(this.stateDir, "pa-attachments");
+    const dir = NodePath.join(base, digest(botId));
+    const file = NodePath.join(dir, digest(sessionId) + ".json");
+    const legacy = NodePath.join(base, digest(JSON.stringify([botId, sessionId])) + ".json");
     if (NodeFS.existsSync(legacy) && !NodeFS.existsSync(file)) {
       NodeFS.mkdirSync(dir, { recursive: true });
       NodeFS.renameSync(legacy, file);
     }
+  }
+
+  private file(botId: string, sessionId: string) {
+    const dir = NodePath.join(this.stateDir, "pa-attachments", digest(botId));
+    const key = digest(sessionId);
+    const file = NodePath.join(dir, key + ".json");
+    this.migrateLegacyJournal(botId, sessionId);
     const alias = NodePath.join(dir, key + ".alias");
     if (!NodeFS.existsSync(alias)) return file;
     try {
@@ -170,6 +174,7 @@ export class PaAttachmentStore {
     }
     const dir = NodePath.join(this.stateDir, "pa-attachments", digest(botId));
     const directFrom = NodePath.join(dir, digest(sessionId) + ".json");
+    this.migrateLegacyJournal(botId, sessionId);
     const to = this.file(botId, canonicalId);
     if (directFrom !== to && NodeFS.existsSync(directFrom)) {
       const previous = this.read(directFrom);

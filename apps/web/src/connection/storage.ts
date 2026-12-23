@@ -14,6 +14,7 @@ import {
   setRoutesInCatalog,
   replaceCatalogValue,
   Persistence,
+  ThreadTriageOutboxStore,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -45,6 +46,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { m } from "../i18n/messages";
 import { projectFaviconCache } from "../assets/projectFaviconCache";
+import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 
 const DATABASE_NAME = "t3code:connection-runtime";
 const DATABASE_VERSION = 5;
@@ -1139,7 +1141,18 @@ export const layer = Layer.effectContext(
 
     const paCacheStore: NonNullable<typeof PaCacheStore.Service> = {
       load: (environmentId, key) => queryStore.load(environmentId, `pa:${key}`),
-      save: (environmentId, key, payload) => queryStore.save(environmentId, `pa:${key}`, payload),
+      save: (environmentId, key, payload) =>
+        Clock.currentTimeMillis.pipe(
+          Effect.flatMap((now) =>
+            withDatabase(database, (opened) =>
+              saveQueryOnConnection(opened, environmentId, `pa:${key}`, payload, now),
+            ),
+          ),
+          Effect.as(true),
+          Effect.catch(() =>
+            Effect.logWarning("Offline PA cache database save failed").pipe(Effect.as(false)),
+          ),
+        ),
       remove: (environmentId, key) =>
         removeDatabaseValue(
           database,
@@ -1164,6 +1177,7 @@ export const layer = Layer.effectContext(
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, remoteTokenStore),
       Context.add(Persistence.EnvironmentCacheStore, cacheStore),
+      Context.add(ThreadTriageOutboxStore, browserThreadTriageOutboxStore),
       Context.add(EnvironmentQueryStore, queryStore),
       Context.add(PaCacheStore, paCacheStore),
     );

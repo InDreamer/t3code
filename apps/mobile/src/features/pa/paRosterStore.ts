@@ -61,6 +61,9 @@ const EMPTY_ENTRY: PaRosterEntry = {
 
 let entries: ReadonlyMap<string, PaRosterEntry> = new Map();
 const lastSessionsByEnvironment = new Map<string, Record<string, string>>();
+/** What was last written per environment, so an unchanged roster is not rewritten every refresh. */
+const persistedRosters = new Map<string, { readonly fingerprint: string; readonly at: number }>();
+const ROSTER_RESAVE_MS = 60 * 60 * 1_000;
 const hydratedEnvironments = new Set<string>();
 const dirty = new Set<string>();
 const inFlight = new Map<string, Promise<void>>();
@@ -84,15 +87,23 @@ const getEntries = () => entries;
 
 function persistRosterSnapshot(environmentId: string) {
   const entry = entries.get(environmentId);
-  if (!entry || entry.loadedAt === null || entry.stale) return;
-  const lastSessionByBot = lastSessionsByEnvironment.get(environmentId) ?? {};
-  void paCache
-    ?.saveRoster(EnvironmentId.make(environmentId), {
-      result: { instances: entry.instances, bots: entry.bots },
-      lastSessionByBot,
-      lastBotId: null,
-    })
-    .catch(() => undefined);
+  if (!entry || entry.loadedAt === null || entry.stale || !paCache) return;
+  const data = {
+    result: { instances: entry.instances, bots: entry.bots },
+    lastSessionByBot: lastSessionsByEnvironment.get(environmentId) ?? {},
+    lastBotId: null,
+  };
+  const fingerprint = JSON.stringify(data);
+  const now = Date.now();
+  const persisted = persistedRosters.get(environmentId);
+  if (persisted?.fingerprint === fingerprint && now - persisted.at < ROSTER_RESAVE_MS) return;
+  // Recorded only once written: a failed write must not suppress the next attempt.
+  void paCache.saveRoster(EnvironmentId.make(environmentId), data).then(
+    (saved) => {
+      if (saved) persistedRosters.set(environmentId, { fingerprint, at: now });
+    },
+    () => undefined,
+  );
 }
 
 /** Hydrates one environment's persisted roster so Bots paint before the network answers. */
@@ -103,12 +114,47 @@ export function hydratePaRoster(environmentId: string): void {
     ?.loadRoster(EnvironmentId.make(environmentId))
     .then((cached) => {
       if (!cached) return;
+      const live = entries.get(environmentId);
+      const removedBotIds = new Set<string>();
+      let restoredOffline = false;
+      if (live && live.loadedAt !== null && !live.stale) {
+        // The live roster won the race: bots it no longer lists on an online instance are gone.
+        const onlineInstances = new Set(
+          live.instances
+            .filter((instance) => instance.online)
+            .map((instance) => instance.instanceId),
+        );
+        const liveIds = new Set(live.bots.map((bot) => bot.botId));
+        for (const bot of cached.result.bots) {
+          if (onlineInstances.has(bot.instanceId) && !liveIds.has(bot.botId)) {
+            removedBotIds.add(bot.botId);
+            notifyBotRemoved(environmentId, bot.botId);
+            void paCache
+              ?.removeBotSessions(EnvironmentId.make(environmentId), bot.botId)
+              .catch(() => undefined);
+          }
+        }
+        // ...but an offline instance cannot list its bots, so the cached ones still stand.
+        if (live.instances.some((instance) => !instance.online)) {
+          const bots = reconcilePaRoster(cached.result.bots, {
+            instances: live.instances,
+            bots: live.bots,
+          });
+          if (JSON.stringify(bots) !== JSON.stringify(live.bots)) {
+            restoredOffline = true;
+            setEntry(environmentId, (entry) => (entry === live ? { ...entry, bots } : entry));
+          }
+        }
+      }
+      const remembered = Object.fromEntries(
+        Object.entries(cached.lastSessionByBot).filter(([botId]) => !removedBotIds.has(botId)),
+      );
       const existingSessions = lastSessionsByEnvironment.get(environmentId) ?? {};
-      lastSessionsByEnvironment.set(environmentId, {
-        ...cached.lastSessionByBot,
-        ...existingSessions,
-      });
-      if (entries.get(environmentId)?.loadedAt !== null && entries.has(environmentId)) return;
+      lastSessionsByEnvironment.set(environmentId, { ...remembered, ...existingSessions });
+      if (live !== undefined && live.loadedAt !== null) {
+        if (restoredOffline) persistRosterSnapshot(environmentId);
+        return;
+      }
       setEntry(environmentId, (entry) =>
         entry.loadedAt !== null
           ? entry
@@ -152,6 +198,7 @@ export function clearPaRosterEnvironment(environmentId: string) {
   dirty.delete(environmentId);
   hydratedEnvironments.delete(environmentId);
   lastSessionsByEnvironment.delete(environmentId);
+  persistedRosters.delete(environmentId);
   const next = new Map(entries);
   if (!next.delete(environmentId)) return;
   entries = next;
@@ -222,6 +269,7 @@ export function refreshPaRoster(environmentId: string, background = false): Prom
           const previousBots = entries.get(environmentId)?.bots ?? [];
           paCache?.bumpEnvironmentGeneration(envId);
           lastSessionsByEnvironment.delete(environmentId);
+          persistedRosters.delete(environmentId);
           for (const bot of previousBots) {
             notifyBotRemoved(environmentId, bot.botId);
           }

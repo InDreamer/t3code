@@ -48,7 +48,7 @@ vi.mock(import("./paApi"), async (original) => {
     ...api,
     paCache: {
       loadRoster: async () => null,
-      saveRoster: async () => undefined,
+      saveRoster: async () => true,
       removeEnvironment: async () => undefined,
       loadSession: async () => null,
       saveSession: async () => undefined,
@@ -64,6 +64,7 @@ vi.mock(import("./paApi"), async (original) => {
 vi.mock(import("../../state/environments"), async (original) => ({
   ...(await original()),
   usePrimaryEnvironmentId: () => EnvironmentId.make("pa-browser"),
+  readPrimaryEnvironmentId: () => EnvironmentId.make("pa-browser"),
 }));
 
 // The recording itself is the speech hook's to test; here only the composer's side of it matters.

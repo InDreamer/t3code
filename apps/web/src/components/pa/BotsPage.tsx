@@ -3,7 +3,7 @@ import { paOfflineInstances, resolveActivePaBot } from "@t3tools/client-runtime/
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { Loader2Icon, PlusIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { isElectron } from "~/env";
@@ -24,6 +24,7 @@ import {
   setPaSettingsBotId,
   usePaBotsStore,
 } from "./paBotsStore";
+import { bumpWebPaBotSettings } from "./usePaBotChat";
 
 export interface BotsSearch {
   readonly bot?: string;
@@ -37,7 +38,6 @@ export function BotsPage() {
   const navigate = useNavigate();
   const { instances, bots, loading, error, lastBotId, createOpen, settingsBotId } =
     usePaBotsStore();
-  const [settingsVersion, setSettingsVersion] = useState(0);
 
   const activeBot = resolveActivePaBot(bots, search.bot, lastBotId);
 
@@ -72,7 +72,6 @@ export function BotsPage() {
           bot={activeBot}
           capabilities={capabilitiesFor(activeBot.instanceId)}
           selectedSessionId={search.bot === activeBot.botId ? (search.session ?? null) : null}
-          settingsVersion={settingsVersion}
           obscured={createOpen || settingsBot !== null}
           onSelectSession={(sessionId) => selectBot(activeBot.botId, sessionId)}
           onOpenSettings={() => setPaSettingsBotId(activeBot.botId)}
@@ -172,8 +171,9 @@ export function BotsPage() {
           if (!open) setPaSettingsBotId(null);
         }}
         onSaved={(patch) => {
-          setSettingsVersion((prev) => prev + 1);
-          if (settingsBot) void applyPaBotWrite(settingsBot, patch ?? {});
+          if (!settingsBot) return;
+          bumpWebPaBotSettings(settingsBot.botId);
+          void applyPaBotWrite(settingsBot, patch ?? {});
         }}
       />
     </SidebarInset>

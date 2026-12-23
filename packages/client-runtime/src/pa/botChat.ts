@@ -297,7 +297,8 @@ export function createPaBotChat(input: {
   let visibleHolders = 0;
   let initialized = false;
   let commandsLoaded = false;
-  let initialization: Promise<void> | null = null;
+  /** Keyed by `authRevision` so a load started before access changed is never reused. */
+  let initialization: { readonly revision: number; readonly promise: Promise<void> } | null = null;
   const markingRead = new Set<string>();
   const completedReplyIds = new Map<string, string>();
   let ensurePrimary: Promise<PaSessionSummary> | null = null;
@@ -383,15 +384,17 @@ export function createPaBotChat(input: {
     }
   };
 
+  const isTurnRunning = (sessionId: string) => {
+    const turn = getOwn(state.liveTurnsBySession, sessionId) ?? state.liveTurn;
+    return turn.sessionId === sessionId && turn.phase === "running";
+  };
+
   const schedulePersist = (
     sessionId: string,
     page: PaGetMessagesResult,
     pageTag: string | null,
   ) => {
-    if (!persistence || disposed || !canReadNow()) return;
-    const cached = getOwn(state.sessionCache, sessionId);
-    const turn = getOwn(state.liveTurnsBySession, sessionId) ?? state.liveTurn;
-    if (cached?.expanded || (turn.sessionId === sessionId && turn.phase === "running")) return;
+    if (!persistence || disposed || !canReadNow() || isTurnRunning(sessionId)) return;
     pendingPersist.set(sessionId, { page, pageTag });
     if (persistTimer === null) {
       // @effect-diagnostics-next-line globalTimers:off
@@ -419,6 +422,8 @@ export function createPaBotChat(input: {
       resumeTokens.delete(id);
       pendingHistoryRepair.delete(id);
       pendingPersist.delete(id);
+      settleTokens.delete(id);
+      completedReplyIds.delete(id);
     }
     return evicted;
   };
@@ -499,6 +504,7 @@ export function createPaBotChat(input: {
 
   const clearAuthorizedState = (removeFromDisk = false) => {
     authRevision += 1;
+    initialized = false;
     stopFollowing();
     resumeTokens.clear();
     pendingHistoryRepair.clear();
@@ -509,8 +515,12 @@ export function createPaBotChat(input: {
     set((previous) => ({
       ...previous,
       readDenied: true,
+      sessions: [],
+      sessionsCursor: null,
       loadingSessions: false,
+      loadingMoreSessions: false,
       loadingMessagesFor: null,
+      older: null,
       sessionCache: {},
       messages: { sessionId: null, window: EMPTY_TRANSCRIPT },
       liveTurn: createInitialPaLiveTurn(previous.activeSessionId),
@@ -882,9 +892,11 @@ export function createPaBotChat(input: {
     recoveringSessions.add(missingId);
     dropSessionCache(missingId, true);
     set((previous) => ({ ...previous, initializationError: null }));
+    const authAtStart = authRevision;
+    const stale = () => disposed || authRevision !== authAtStart || isReadDeniedNow();
     try {
       const result = await client.listSessions(botId);
-      if (disposed || state.activeSessionId !== missingId) return;
+      if (stale() || state.activeSessionId !== missingId) return;
       const remaining = result.sessions.filter((item) => item.sessionId !== missingId);
       let nextId =
         result.primarySessionId && result.primarySessionId !== missingId
@@ -893,7 +905,7 @@ export function createPaBotChat(input: {
       let nextSessions = remaining;
       if (!nextId && visibleHolders && !state.creatingSession && canCreateSession()) {
         const created = await createPrimary();
-        if (disposed || state.activeSessionId !== missingId) return;
+        if (stale() || state.activeSessionId !== missingId) return;
         nextId = created.sessionId;
         nextSessions = [created, ...remaining.map((item) => ({ ...item, isPrimary: false }))];
       }
@@ -974,7 +986,6 @@ export function createPaBotChat(input: {
     };
     const handleEvent = (event: PaStreamEvent) => {
       if (closed || state.activeSessionId !== sessionId) return;
-      if (event.resumeToken) resumeTokens.set(sessionId, event.resumeToken);
       switch (event.type) {
         case "snapshot": {
           const ended = running && !event.running;
@@ -1207,9 +1218,11 @@ export function createPaBotChat(input: {
     if (!hadSession) {
       set((previous) => ({ ...previous, loadingSessions: true, initializationError: null }));
     }
+    const authAtStart = authRevision;
+    const stale = () => disposed || authRevision !== authAtStart || isReadDeniedNow();
     try {
       const result = await client.listSessions(botId);
-      if (disposed) return;
+      if (stale()) return;
       set((previous) => ({
         ...previous,
         sessions: result.sessions,
@@ -1218,7 +1231,7 @@ export function createPaBotChat(input: {
       let targetId = state.activeSessionId ?? result.primarySessionId;
       if (!targetId && visibleHolders && !state.creatingSession && canCreateSession()) {
         const created = await createPrimary();
-        if (disposed) return;
+        if (stale()) return;
         targetId = state.activeSessionId ?? created.sessionId;
         set((previous) => ({ ...previous, sessions: [created, ...previous.sessions] }));
       }
@@ -1239,40 +1252,51 @@ export function createPaBotChat(input: {
         }));
       }
     } finally {
-      set((previous) =>
-        previous.loadingSessions ? { ...previous, loadingSessions: false } : previous,
-      );
+      // A load that access changes outran must not end the newer load's spinner.
+      if (authRevision === authAtStart) {
+        set((previous) =>
+          previous.loadingSessions ? { ...previous, loadingSessions: false } : previous,
+        );
+      }
     }
   };
 
+  const currentInitialization = () =>
+    initialization?.revision === authRevision ? initialization.promise : null;
+
   const initialize = () => {
-    if (initialization || disposed || !context.connected || !canReadNow()) {
-      return initialization;
+    const inFlight = currentInitialization();
+    if (inFlight || disposed || !context.connected || !canReadNow()) {
+      return inFlight;
     }
     if (!context.capabilities && !state.activeSessionId) {
-      return initialization;
+      return inFlight;
     }
     // If we already know the target session (explicit, remembered, or roster primary), open it
     // immediately without waiting for `listSessions`.
     if (state.activeSessionId) {
       follow(state.activeSessionId);
     }
-    initialization = loadSessions().finally(() => {
-      initialization = null;
+    const promise = loadSessions().finally(() => {
+      if (initialization?.promise === promise) initialization = null;
     });
-    return initialization;
+    initialization = { revision: authRevision, promise };
+    return promise;
   };
 
   const createSession = async (title = "") => {
     const fromSessionId = state.activeSessionId;
     if (!canCreateSession() || state.creatingSession || disposed) return;
     set((previous) => ({ ...previous, creatingSession: true }));
+    const authAtStart = authRevision;
+    const stale = () => disposed || authRevision !== authAtStart || isReadDeniedNow();
     try {
       const primary = ensurePrimary;
-      if (initialization && !state.activeSessionId) await initialization;
+      const pendingInitialization = currentInitialization();
+      if (pendingInitialization && !state.activeSessionId) await pendingInitialization;
       else if (primary) await primary.catch(() => undefined);
       if (
-        disposed ||
+        stale() ||
         !canCreateSession() ||
         (primary && !title && state.activeSessionId !== fromSessionId)
       ) {
@@ -1292,13 +1316,14 @@ export function createPaBotChat(input: {
         if (isPermanentPaFailure(error) && pendingSessionCreate === attempt) {
           pendingSessionCreate = null;
         }
+        if (stale()) return;
         showError(
           fromSessionId,
           formatPaError(error, resolve(msg("Could not create the conversation"))),
         );
         return;
       }
-      if (disposed) return;
+      if (stale()) return;
       set((previous) => ({
         ...previous,
         sessions: [
@@ -1408,6 +1433,8 @@ export function createPaBotChat(input: {
       set((previous) => ({ ...previous, sending: false }));
       return ok;
     };
+    const authAtStart = authRevision;
+    const stale = () => disposed || authRevision !== authAtStart || isReadDeniedNow();
     try {
       const { result, inputId } = await sendPaChatMessage(
         failedSends,
@@ -1417,6 +1444,8 @@ export function createPaBotChat(input: {
         (id) => client.sendMessage(botId, sessionId, text, id, queued, attachments),
         attachments.map((item) => item.id),
       );
+      // Access changed while the send was in flight: it went out, but its rows must not return.
+      if (stale()) return done(true);
       if (attachments.length && result.kind === "turn") {
         setDraftFor(sessionId, (current) => (current.trim() === text ? "" : current));
       }
@@ -1473,7 +1502,9 @@ export function createPaBotChat(input: {
       if (!attachments.length && restoreDraft && draftRevision === draftEdits.get(sessionId)) {
         setDraftFor(sessionId, (current) => (current ? current : text));
       }
-      showError(sessionId, formatPaError(error, resolve(msg("Could not send message"))));
+      if (!stale()) {
+        showError(sessionId, formatPaError(error, resolve(msg("Could not send message"))));
+      }
       return done(false);
     }
     return done(true);
@@ -1539,7 +1570,11 @@ export function createPaBotChat(input: {
         clearAuthorizedState(true);
         return;
       }
-      if (runtimeReadDenied && !previous.connected && next.connected) {
+      if (
+        runtimeReadDenied &&
+        (previous.readDenied === true ||
+          (next.connected && (!previous.connected || (!previous.canOperate && next.canOperate))))
+      ) {
         runtimeReadDenied = false;
         set((prev) => (prev.readDenied ? { ...prev, readDenied: false } : prev));
       } else if (state.readDenied && !runtimeReadDenied) {
@@ -1575,6 +1610,7 @@ export function createPaBotChat(input: {
         } else if (
           !initialized &&
           (!previous.connected ||
+            previous.readDenied === true ||
             (!previous.canOperate && next.canOperate) ||
             (!previous.capabilities && next.capabilities !== null))
         ) {
@@ -1639,14 +1675,22 @@ export function createPaBotChat(input: {
       const cursor = state.sessionsCursor;
       if (!cursor || state.loadingMoreSessions) return;
       set((previous) => ({ ...previous, loadingMoreSessions: true }));
+      const authAtStart = authRevision;
       try {
         const result = await client.listSessions(botId, { cursor });
+        if (disposed || authRevision !== authAtStart || isReadDeniedNow()) return;
         set((previous) => ({
           ...previous,
           sessions: appendPaSessionPage(previous.sessions, result.sessions),
           sessionsCursor: result.nextCursor ?? null,
         }));
       } catch (error) {
+        if (disposed || authRevision !== authAtStart || isReadDeniedNow()) return;
+        if (isAuthorizationError(error) || paErrorReason(error) === "Forbidden") {
+          runtimeReadDenied = true;
+          clearAuthorizedState(true);
+          return;
+        }
         showError(
           state.activeSessionId,
           formatPaError(error, resolve(msg("Could not load more conversations"))),
@@ -1661,22 +1705,58 @@ export function createPaBotChat(input: {
       if (!sessionId || !cached || !cursor) return;
       if (state.older?.sessionId === sessionId && state.older.loading) return;
       set((previous) => ({ ...previous, older: { sessionId, loading: true, error: null } }));
+      const authAtStart = authRevision;
+      const stale = () => disposed || authRevision !== authAtStart || isReadDeniedNow();
+      const candidates = new Map(pendingUserRows.get(sessionId));
+      const settlingTurn = getOwn(state.liveTurnsBySession, sessionId);
+      const settleToken =
+        pendingHistoryRepair.get(sessionId) ??
+        (settlingTurn?.phase === "settling" ? settlingTurn.settleToken : undefined);
+      const requestAtStart = transcriptRequest;
       try {
         const page = await client.getMessages(botId, sessionId, { cursor });
+        if (stale()) return;
         const latest = getOwn(state.sessionCache, sessionId);
         set((previous) => ({
           ...previous,
           older: previous.older?.sessionId === sessionId ? null : previous.older,
         }));
         if (!latest || latest.window.olderCursor !== cursor) return;
+        if (page.reset === true) {
+          // A latest-page read that started meanwhile is at least as fresh and owns the transcript.
+          if (transcriptRequest !== requestAtStart) return;
+          // A stale cursor answers with the newest page: it replaces the window and the disk copy.
+          if (!isTurnRunning(sessionId)) {
+            commitLoadedPage(sessionId, page, page.pageTag ?? null, candidates, settleToken);
+            return;
+          }
+          bumpLiveRevision(sessionId);
+          if (state.activeSessionId === sessionId) transcriptRequest += 1;
+          writeSessionCache(sessionId, {
+            ...latest,
+            window: prependPaOlderPage(latest.window, page),
+            pageTag: page.pageTag ?? null,
+            expanded: false,
+          });
+          pendingPersist.delete(sessionId);
+          // A running turn defers saving, so drop the outdated copy rather than let it outlive this.
+          void persistence?.removeSession(sessionId).catch(() => undefined);
+          reconcilePendingUserRows(sessionId, page.messages, candidates);
+          return;
+        }
         const nextWindow = prependPaOlderPage(latest.window, page);
         writeSessionCache(sessionId, {
           ...latest,
           window: nextWindow,
-          expanded:
-            page.reset !== true && nextWindow.messages.length > latest.window.messages.length,
+          expanded: nextWindow.messages.length > latest.window.messages.length,
         });
       } catch (error) {
+        if (stale()) return;
+        if (isAuthorizationError(error) || paErrorReason(error) === "Forbidden") {
+          runtimeReadDenied = true;
+          clearAuthorizedState(true);
+          return;
+        }
         set((previous) =>
           previous.older?.sessionId === sessionId
             ? {
@@ -1705,10 +1785,12 @@ export function createPaBotChat(input: {
       setDraftFor(sessionId, "");
       showError(sessionId, null);
       const settleToken = settleTokens.get(sessionId);
+      const authAtStart = authRevision;
       let sendInstead = false;
       try {
         const result = await client.steerSession(botId, sessionId, text);
-        if (!disposed && state.activeSessionId === sessionId) {
+        const stale = disposed || authRevision !== authAtStart || isReadDeniedNow();
+        if (!stale && state.activeSessionId === sessionId) {
           if (result.status === "voiceStopped") {
             if (input.onVoiceStopped) input.onVoiceStopped();
             else showError(sessionId, resolve(msg("Voice chat stopped.")));
@@ -1732,7 +1814,9 @@ export function createPaBotChat(input: {
       } catch (error) {
         // Never re-sent: the engine may already have handed it to the agent.
         setDraftFor(sessionId, (current) => (current ? `${text}\n${current}` : text));
-        showError(sessionId, formatPaError(error, resolve(msg("Could not steer the turn"))));
+        if (!disposed && authRevision === authAtStart && !isReadDeniedNow()) {
+          showError(sessionId, formatPaError(error, resolve(msg("Could not steer the turn"))));
+        }
       }
       set((previous) => ({ ...previous, sending: false }));
       if (sendInstead && !disposed && state.activeSessionId === sessionId) {

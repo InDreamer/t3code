@@ -13,7 +13,11 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { PlusIcon, RefreshCwIcon, SearchIcon, Settings2Icon } from "lucide-react";
 import { useState } from "react";
 
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironment,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
@@ -32,14 +36,29 @@ const SKELETON_KEYS = ["sk-1", "sk-2", "sk-3"] as const;
 
 export function PaBotsSidebarContent() {
   const gt = useGT();
-  const mayCreate = useAtomValue(paCreateBotPermissionAtom(usePrimaryEnvironmentId()));
+  const environmentId = usePrimaryEnvironmentId();
+  const environment = useEnvironment(environmentId);
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const connected =
+    environmentId !== null &&
+    (environment === null || connectedEnvironmentIds.includes(environmentId));
+  const mayCreate = useAtomValue(paCreateBotPermissionAtom(environmentId));
   const navigate = useNavigate();
   const rawSearch = useSearch({ strict: false }) as { readonly bot?: unknown };
   const routeBotId = typeof rawSearch.bot === "string" && rawSearch.bot ? rawSearch.bot : null;
   const { isMobile, openMobile, open, setOpenMobile } = useSidebar();
-  const { instances, bots, loading, refreshing, error, lastBotId } = usePaBotsStore(
-    isMobile ? openMobile : open,
-  );
+  const {
+    instances,
+    bots: rosterBots,
+    loading,
+    refreshing,
+    error,
+    lastBotId,
+  } = usePaBotsStore(isMobile ? openMobile : open);
+  // A cached roster cannot vouch for live status while the environment is disconnected.
+  const bots = connected
+    ? rosterBots
+    : rosterBots.map((bot) => ({ ...bot, online: false, running: false, awaiting: false }));
   const [query, setQuery] = useState("");
 
   const m = useMessages();
