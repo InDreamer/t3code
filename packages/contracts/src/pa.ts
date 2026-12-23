@@ -62,13 +62,24 @@ export class PaError extends Schema.TaggedError<PaError>()("PaError", {
   message: Schema.String,
 }) {}
 
+export const PaAvatarStyle = Schema.Literals(["plush", "flat"]);
+export type PaAvatarStyle = typeof PaAvatarStyle.Type;
+
 export const PaAvatarShape = Schema.Literals([
-  "blob",
-  "pumpkin",
-  "cloud",
-  "drop",
-  "pill",
   "circle",
+  "squircle",
+  "square",
+  "capsule",
+  "triangle",
+  "diamond",
+  "pentagon",
+  "hexagon",
+  "pebble",
+  "droplet",
+  "cloud",
+  "ghost",
+  "jellyfish",
+  "octopus",
 ]);
 export type PaAvatarShape = typeof PaAvatarShape.Type;
 
@@ -133,6 +144,7 @@ export const PaBotSummary = Schema.Struct({
   description: Schema.String,
   avatarColor: Schema.String,
   avatarShape: PaAvatarShape,
+  avatarStyle: PaAvatarStyle,
   pinned: Schema.Boolean,
   isDefault: Schema.Boolean,
   model: Schema.NullOr(Schema.String),
@@ -330,6 +342,7 @@ export const PaUpdateBotMetaInput = Schema.Struct({
   name: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(120))),
   avatarColor: Schema.optionalKey(PaAvatarColor),
   avatarShape: Schema.optionalKey(PaAvatarShape),
+  avatarStyle: Schema.optionalKey(PaAvatarStyle),
   pinned: Schema.optionalKey(Schema.Boolean),
   markRead: Schema.optionalKey(Schema.Boolean),
   /** Chat acknowledges the row it rendered. An explicit roster action acknowledges the whole Bot. */
@@ -376,6 +389,7 @@ export const PaCreateBotInput = Schema.Struct({
   instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(64_000))),
   avatarColor: Schema.optionalKey(PaAvatarColor),
   avatarShape: Schema.optionalKey(PaAvatarShape),
+  avatarStyle: Schema.optionalKey(PaAvatarStyle),
   pinned: Schema.optionalKey(Schema.Boolean),
 });
 export type PaCreateBotInput = typeof PaCreateBotInput.Type;

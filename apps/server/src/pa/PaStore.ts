@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import * as Schema from "effect/Schema";
-import type { PaAvatarShape } from "@t3tools/contracts";
+import { PaAvatarShape, PaAvatarStyle } from "@t3tools/contracts";
 
 import type { PaReply } from "./types.ts";
 
@@ -95,6 +95,7 @@ export interface PaBotLocalMeta {
   readonly displayName?: string | undefined;
   readonly avatarColor?: string | undefined;
   readonly avatarShape?: PaAvatarShape | undefined;
+  readonly avatarStyle?: PaAvatarStyle | undefined;
   readonly pinned?: boolean | undefined;
   readonly primarySessionId?: string | undefined;
   readonly lastCompletedAt?: number | undefined;
@@ -112,12 +113,20 @@ const DEFAULT_AVATAR_PALETTE: ReadonlyArray<{
   readonly color: string;
   readonly shape: PaAvatarShape;
 }> = [
-  { color: "#f97316", shape: "pumpkin" },
+  { color: "#f97316", shape: "squircle" },
   { color: "#14b8a6", shape: "circle" },
-  { color: "#3b82f6", shape: "blob" },
-  { color: "#10b981", shape: "cloud" },
-  { color: "#8b5cf6", shape: "pill" },
-  { color: "#ef4444", shape: "drop" },
+  { color: "#8b5cf6", shape: "ghost" },
+  { color: "#10b981", shape: "octopus" },
+  { color: "#3b82f6", shape: "droplet" },
+  { color: "#ef4444", shape: "capsule" },
+  { color: "#f59e0b", shape: "cloud" },
+  { color: "#14b8a6", shape: "jellyfish" },
+  { color: "#8b5cf6", shape: "triangle" },
+  { color: "#3b82f6", shape: "pebble" },
+  { color: "#10b981", shape: "hexagon" },
+  { color: "#ef4444", shape: "diamond" },
+  { color: "#f59e0b", shape: "pentagon" },
+  { color: "#3b82f6", shape: "square" },
 ];
 
 export function defaultVisualForBot(
@@ -126,10 +135,11 @@ export function defaultVisualForBot(
 ): {
   readonly avatarColor: string;
   readonly avatarShape: PaAvatarShape;
+  readonly avatarStyle: PaAvatarStyle;
 } {
   if (isDefault) {
     const first = DEFAULT_AVATAR_PALETTE[0]!;
-    return { avatarColor: first.color, avatarShape: first.shape };
+    return { avatarColor: first.color, avatarShape: first.shape, avatarStyle: "plush" };
   }
   let hash = 0;
   for (let i = 0; i < botId.length; i += 1) {
@@ -137,17 +147,11 @@ export function defaultVisualForBot(
   }
   const index = 1 + (hash % (DEFAULT_AVATAR_PALETTE.length - 1));
   const picked = DEFAULT_AVATAR_PALETTE[index] ?? DEFAULT_AVATAR_PALETTE[1]!;
-  return { avatarColor: picked.color, avatarShape: picked.shape };
+  return { avatarColor: picked.color, avatarShape: picked.shape, avatarStyle: "plush" };
 }
 
-const AVATAR_SHAPES: ReadonlySet<string> = new Set([
-  "blob",
-  "pumpkin",
-  "cloud",
-  "drop",
-  "pill",
-  "circle",
-]);
+const isAvatarShape = Schema.is(PaAvatarShape);
+const isAvatarStyle = Schema.is(PaAvatarStyle);
 
 function sanitizeBotMeta(raw: unknown): { meta: PaBotLocalMeta; clean: boolean } | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
@@ -165,7 +169,8 @@ function sanitizeBotMeta(raw: unknown): { meta: PaBotLocalMeta; clean: boolean }
   keep("renameAttempts", isRenameHistory);
   keep("displayName", isString);
   keep("avatarColor", isString);
-  keep("avatarShape", (value) => typeof value === "string" && AVATAR_SHAPES.has(value));
+  keep("avatarShape", isAvatarShape);
+  keep("avatarStyle", isAvatarStyle);
   keep("pinned", (value) => typeof value === "boolean");
   keep("primarySessionId", isString);
   keep("lastCompletedAt", (value) => typeof value === "number" && Number.isFinite(value));

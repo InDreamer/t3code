@@ -255,7 +255,7 @@ export interface PaEngineInstance {
     readonly create: (
       input: Omit<
         PaCreateBotInput,
-        "instanceId" | "name" | "avatarColor" | "avatarShape" | "pinned"
+        "instanceId" | "name" | "avatarColor" | "avatarShape" | "avatarStyle" | "pinned"
       >,
     ) => Promise<{ readonly agentRef: string }>;
   };

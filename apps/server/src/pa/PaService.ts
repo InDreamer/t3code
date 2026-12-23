@@ -232,6 +232,7 @@ export function makePaService(options: {
       description: row.description,
       avatarColor: meta.avatarColor ?? visual.avatarColor,
       avatarShape: meta.avatarShape ?? visual.avatarShape,
+      avatarStyle: meta.avatarStyle ?? visual.avatarStyle,
       pinned: meta.pinned ?? row.isDefault,
       isDefault: row.isDefault,
       model: row.model,
@@ -440,6 +441,7 @@ export function makePaService(options: {
         displayName: input.name?.trim() || agentRef,
         avatarColor: input.avatarColor,
         avatarShape: input.avatarShape,
+        avatarStyle: input.avatarStyle,
         pinned: input.pinned ?? false,
         lastReadAt: createdAt,
         createdAt,
@@ -467,6 +469,7 @@ export function makePaService(options: {
         ...(input.name !== undefined ? { displayName: input.name.trim() } : {}),
         ...(input.avatarColor !== undefined ? { avatarColor: input.avatarColor } : {}),
         ...(input.avatarShape !== undefined ? { avatarShape: input.avatarShape } : {}),
+        ...(input.avatarStyle !== undefined ? { avatarStyle: input.avatarStyle } : {}),
         ...(input.pinned !== undefined ? { pinned: input.pinned } : {}),
         ...(input.markRead === true
           ? store.readPatch(

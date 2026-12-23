@@ -33,7 +33,8 @@ const bot: PaBotSummary = {
   name: "Main",
   description: "",
   avatarColor: "#64748B",
-  avatarShape: "blob",
+  avatarShape: "squircle",
+  avatarStyle: "plush",
   pinned: false,
   isDefault: true,
   model: null,
@@ -89,6 +90,24 @@ it("keeps an offline Bot's legacy swatch and closes only after a successful retr
   await submit.click();
   await expect.poll(() => close.mock.calls).toEqual([[false]]);
   expect(save).toHaveBeenCalledTimes(2);
+});
+
+it("saves only the avatar style and shape that changed", async () => {
+  using spies = new DisposableStack();
+  spies.use(vi.spyOn(paApi, "listSchedules")).mockResolvedValue([]);
+  const save = spies.use(vi.spyOn(paApi, "updateBotMeta")).mockResolvedValue(undefined);
+  const close = vi.fn();
+  await using _screen = await render(sheet(close));
+  await expect
+    .element(page.getByRole("button", { name: "Plush" }))
+    .toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Flat" }).click();
+  await page.getByRole("button", { name: "Ghost" }).click();
+  await page.getByRole("button", { name: "Save & Close" }).click();
+  await expect.poll(() => close.mock.calls).toEqual([[false]]);
+  expect(save.mock.calls).toEqual([
+    [{ botId: "engine:main", avatarShape: "ghost", avatarStyle: "flat" }],
+  ]);
 });
 
 it("keeps the create form first and corrects the page after a deletion or addition", async () => {

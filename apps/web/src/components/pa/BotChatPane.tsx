@@ -363,6 +363,7 @@ export function BotChatPane({
           <BotAvatar
             color={bot.avatarColor}
             shape={bot.avatarShape}
+            avatarStyle={bot.avatarStyle}
             size="sm"
             online={bot.online && connected}
             running={running}
@@ -479,6 +480,7 @@ export function BotChatPane({
                 <BotAvatar
                   color={bot.avatarColor}
                   shape={bot.avatarShape}
+                  avatarStyle={bot.avatarStyle}
                   size={keyboardOpen ? "md" : "lg"}
                   online={bot.online && connected}
                   running={running}

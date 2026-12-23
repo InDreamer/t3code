@@ -269,6 +269,7 @@ export function patchPaBot(
       | "description"
       | "avatarColor"
       | "avatarShape"
+      | "avatarStyle"
       | "model"
       | "provider"
     >
