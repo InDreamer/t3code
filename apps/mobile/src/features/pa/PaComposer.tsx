@@ -71,7 +71,13 @@ import {
   PaSecretRequestCard,
   PaSecretRequestDenied,
 } from "./PaRequestCards";
-import { PaContextHairline, PaContextPanel, PaQueueStrip, PaTodoProgress } from "./PaSessionStatus";
+import {
+  PaContextEdge,
+  PaContextPanel,
+  PaContextToggle,
+  PaQueueStrip,
+  PaTodoProgress,
+} from "./PaSessionStatus";
 import { PaSlashCommandPopover } from "./PaSlashCommandPopover";
 import { usePaAttachments } from "./usePaAttachments";
 
@@ -446,7 +452,7 @@ export function PaComposer(props: {
                 <PaSlashCommandPopover commands={matchingCommands} onSelect={pickCommand} />
               </ComposerPopoverAnchor>
             ) : null}
-            <PaContextHairline
+            <PaContextToggle
               usage={liveTurn.usage}
               open={contextOpen}
               onToggle={() => setContextOpen((open) => !open)}
@@ -665,6 +671,11 @@ export function PaComposer(props: {
                   </ComposerToolbarRow>
                 </ComposerDictationToolbar>
               </Animated.View>
+              <PaContextEdge
+                usage={liveTurn.usage}
+                open={contextOpen}
+                borderRadius={chrome.borderRadius}
+              />
             </ComposerSurface>
           </View>
         )}

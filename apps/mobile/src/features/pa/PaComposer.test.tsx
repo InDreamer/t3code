@@ -26,7 +26,16 @@ vi.mock("../voice-input/useVoiceInputController", () => ({
 }));
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
-  View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  View: (props: { children?: ReactNode; testID?: string; onLayout?: (event: object) => void }) => (
+    <div
+      data-testid={props.testID}
+      ref={(node) => {
+        if (node && props.testID) props.onLayout?.({ nativeEvent: { layout: { height: 48 } } });
+      }}
+    >
+      {props.children}
+    </div>
+  ),
   Pressable: (props: {
     children: ReactNode;
     className?: string;
@@ -47,6 +56,20 @@ vi.mock("react-native", () => ({
 vi.mock("react-native-reanimated", () => ({
   default: { View: ({ children }: { children: ReactNode }) => <div>{children}</div> },
 }));
+vi.mock("react-native-svg", () => ({
+  default: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
+  Defs: "defs",
+  LinearGradient: "linearGradient",
+  Rect: "rect",
+  Stop: ({ stopColor }: { stopColor: string }) => <stop stopColor={stopColor} />,
+}));
+vi.mock("uniwind", () => ({
+  withUniwind:
+    (Component: (props: { color: string }) => ReactNode) =>
+    ({ colorClassName, ...props }: { colorClassName: string }) => (
+      <Component {...props} color={colorClassName} />
+    ),
+}));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: {} }));
 vi.mock("../../components/ComposerSurface", () => ({
   COMPOSER_BOTTOM_GUTTER: 8,
@@ -55,7 +78,7 @@ vi.mock("../../components/ComposerSurface", () => ({
     <section aria-label="Composer surface">{children}</section>
   ),
   useCompactComposerEditor: () => ({}),
-  useComposerChrome: () => ({}),
+  useComposerChrome: () => ({ borderRadius: 27 }),
   useComposerTextStyle: () => ({}),
 }));
 vi.mock("../../components/ComposerEditor", async () => {
@@ -222,11 +245,11 @@ it("drops a dictation start still waiting for native editor input when Clarify a
 
 it("gives context usage its own strip above the attachment and composer controls", () => {
   using screen = mount();
-  const hairline = () =>
+  const toggle = () =>
     screen.container.querySelector<HTMLButtonElement>('button[aria-label^="Context usage"]');
-  expect(hairline()).toBeNull();
+  expect(toggle()).toBeNull();
   screen.render({ usage: { contextUsed: 1, contextMax: 4, contextPercent: 25 } });
-  const strip = hairline()!;
+  const strip = toggle()!;
   const surface = strip.nextElementSibling!;
   expect(surface.getAttribute("aria-label")).toBe("Composer surface");
   expect(strip.classList.contains("absolute")).toBe(false);
@@ -239,7 +262,27 @@ it("gives context usage its own strip above the attachment and composer controls
     ]),
   );
   act(() => strip.click());
-  expect(hairline()?.getAttribute("aria-expanded")).toBe("true");
+  expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
+});
+
+it("lights the composer's own outline to the used share, rounded like the one-row pill", () => {
+  using screen = mount();
+  const edge = () => {
+    const surface = screen.container.querySelector('[aria-label="Composer surface"]')!;
+    const rect = surface.querySelector('[data-testid="pa-context-edge"] rect');
+    return (
+      rect && {
+        radius: rect.getAttribute("rx"),
+        end: surface.querySelector("linearGradient")?.getAttribute("x2"),
+        color: surface.querySelector("stop")?.getAttribute("stop-color"),
+      }
+    );
+  };
+  expect(edge()).toBeNull();
+  screen.render({ usage: { contextUsed: 1, contextMax: 4, contextPercent: 25 } });
+  expect(edge()).toEqual({ radius: "24", end: "0.25", color: "accent-foreground" });
+  screen.render({ usage: { contextUsed: 9, contextMax: 10, contextPercent: 90 } });
+  expect(edge()).toEqual({ radius: "24", end: "0.9", color: "accent-warning" });
 });
 
 it("refuses to insert a quote that would put the expanded PA draft over its limit", () => {

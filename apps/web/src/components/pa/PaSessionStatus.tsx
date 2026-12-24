@@ -12,7 +12,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type CSSProperties } from "react";
 
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
@@ -200,10 +200,11 @@ export function PaQueueBar({
 }
 
 /**
- * How full the session's context is, as a 2px line along the composer's top edge; hidden until the
- * engine reports it. Its taller invisible hit area opens the breakdown on hover or tap.
+ * How full the session's context is: the composer's own outline lights up from the left, around
+ * its corner. Hidden until the engine reports it. An invisible hit area along the top edge opens
+ * the breakdown on hover or tap.
  */
-export function PaContextHairline({ usage }: { readonly usage: PaContextUsage | null }) {
+export function PaContextEdge({ usage }: { readonly usage: PaContextUsage | null }) {
   const gt = useGT();
   if (!hasPaContextUsage(usage)) return null;
   const meter = paContextMeter(usage);
@@ -220,27 +221,29 @@ export function PaContextHairline({ usage }: { readonly usage: PaContextUsage | 
           <button
             type="button"
             aria-label={gt("Context usage {label}", { label })}
-            data-pa-context-hairline
+            data-pa-context-edge
             className="group/context absolute inset-x-4 top-0 z-20 h-2.5 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           />
         }
       >
-        <span
-          aria-hidden="true"
-          className="absolute inset-x-0 top-px block h-0.5 overflow-hidden rounded-full bg-foreground/8"
-        >
-          {meter.percent !== null ? (
-            <span
-              className={cn(
-                "block h-full rounded-full transition-[width] duration-300",
-                meter.warning
-                  ? "bg-warning"
-                  : "bg-muted-foreground/45 group-hover/context:bg-primary/70",
-              )}
-              style={{ width: `${meter.percent}%` }}
-            />
-          ) : null}
-        </span>
+        {meter.edge ? (
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute -inset-x-4 top-0 h-6 rounded-t-2xl border border-b-0",
+              "mask-no-repeat [mask-image:linear-gradient(to_right,transparent,black_var(--edge-fade),black_calc(100%-var(--edge-fade)),transparent)] transition-[mask-size] duration-300",
+              meter.warning
+                ? "border-warning"
+                : "border-foreground/60 group-hover/context:border-primary group-data-popup-open/context:border-primary",
+            )}
+            style={
+              {
+                maskSize: `${meter.edge.percent}% 100%`,
+                "--edge-fade": `${meter.edge.fade * 100}%`,
+              } as CSSProperties
+            }
+          />
+        ) : null}
       </PopoverTrigger>
       <PopoverPopup side="top" align="start" className="w-72">
         <div className="space-y-2">

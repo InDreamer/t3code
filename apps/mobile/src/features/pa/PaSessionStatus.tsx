@@ -2,8 +2,10 @@ import { hasPaContextUsage, paContextMeter } from "@t3tools/client-runtime/pa/se
 import { summarizePaTodos } from "@t3tools/client-runtime/pa/timeline";
 import type { PaContextUsage, PaQueuedItem, PaTodoState } from "@t3tools/contracts";
 import { T, useGT, useLocale } from "gt-react-native";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { withUniwind } from "uniwind";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -203,12 +205,84 @@ function useTokenFormat() {
   return (tokens: number) => format.format(tokens);
 }
 
+const EDGE_WIDTH = 1.5;
+
+function EdgeStroke(props: {
+  readonly color?: string;
+  readonly opacity: number;
+  readonly radius: number;
+  readonly percent: number;
+  readonly fade: number;
+}) {
+  const { color, opacity, radius } = props;
+  const gradientId = `pa-context-${useId().replace(/[^\w-]/gu, "")}`;
+  return (
+    <Svg width="100%" height={radius}>
+      <Defs>
+        <LinearGradient id={gradientId} x1="0" y1="0" x2={props.percent / 100} y2="0">
+          <Stop offset="0" stopColor={color} stopOpacity={0} />
+          <Stop offset={props.fade} stopColor={color} stopOpacity={opacity} />
+          <Stop offset={1 - props.fade} stopColor={color} stopOpacity={opacity} />
+          <Stop offset="1" stopColor={color} stopOpacity={0} />
+        </LinearGradient>
+      </Defs>
+      <Rect
+        width="100%"
+        height={radius * 3}
+        rx={radius}
+        fill="none"
+        stroke={`url(#${gradientId})`}
+        strokeWidth={EDGE_WIDTH * 2}
+      />
+    </Svg>
+  );
+}
+
+const ThemedEdgeStroke = withUniwind(EdgeStroke);
+
 /**
- * How full the session's context is, as a hairline along the composer's top edge. Hidden until
- * the engine reports it; a tap opens the details above the composer. It renders beside the
- * clipped composer surface, so its touch area reaches up into the gap and never over the controls.
+ * How full the session's context is: the composer's own outline lights up from the left, around
+ * its corner. Render it inside the composer surface, whose clip hides the stroke's outer half.
  */
-export function PaContextHairline(props: {
+export function PaContextEdge(props: {
+  readonly usage: PaContextUsage | null;
+  readonly open: boolean;
+  readonly borderRadius: number;
+}) {
+  const [height, setHeight] = useState(0);
+  const { usage } = props;
+  const meter = hasPaContextUsage(usage) ? paContextMeter(usage) : null;
+  if (!meter?.edge) return null;
+  return (
+    <View
+      testID="pa-context-edge"
+      pointerEvents="none"
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      className="absolute inset-0"
+      onLayout={(event) => setHeight(event.nativeEvent.layout.height)}
+    >
+      {height > 0 ? (
+        <ThemedEdgeStroke
+          colorClassName={
+            meter.warning ? "accent-warning" : props.open ? "accent-primary" : "accent-foreground"
+          }
+          opacity={meter.warning || props.open ? 1 : 0.55}
+          // A one-row composer is shorter than two radii; the platform rounds it to half its height.
+          radius={Math.min(props.borderRadius, height / 2)}
+          percent={meter.edge.percent}
+          fade={meter.edge.fade}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * Opens the context details. It sits in the gap above the composer, next to the lit edge, so it
+ * never covers the composer's controls.
+ */
+export function PaContextToggle(props: {
   readonly usage: PaContextUsage | null;
   readonly open: boolean;
   readonly onToggle: () => void;
@@ -217,36 +291,24 @@ export function PaContextHairline(props: {
   const tokens = useTokenFormat();
   const { usage } = props;
   if (!hasPaContextUsage(usage)) return null;
-  const meter = paContextMeter(usage);
+  const { percent } = paContextMeter(usage);
   return (
     <Pressable
-      testID="pa-context-hairline"
+      testID="pa-context-toggle"
       accessibilityRole="button"
       accessibilityState={{ expanded: props.open }}
       accessibilityLabel={
-        meter.percent !== null
-          ? gt("Context usage {percent}%", { percent: Math.round(meter.percent) })
+        percent !== null
+          ? gt("Context usage {percent}%", { percent: Math.round(percent) })
           : gt("Context usage {tokens} tokens", { tokens: tokens(usage.contextUsed) })
       }
       onPress={props.onToggle}
-      className="mx-4 h-3 justify-end"
-    >
-      <View className="h-0.5 overflow-hidden rounded-full bg-foreground/8">
-        {meter.percent !== null ? (
-          <View
-            className={cn(
-              "h-full rounded-full",
-              meter.warning ? "bg-warning" : props.open ? "bg-primary" : "bg-foreground-muted",
-            )}
-            style={{ width: `${Math.min(100, Math.max(0, meter.percent))}%` }}
-          />
-        ) : null}
-      </View>
-    </Pressable>
+      className="mx-4 h-3"
+    />
   );
 }
 
-/** The context details the hairline opens: used and max, share, session total, compactions. */
+/** The context details the toggle opens: used and max, share, session total, compactions. */
 export function PaContextPanel(props: { readonly usage: PaContextUsage | null }) {
   const gt = useGT();
   const tokens = useTokenFormat();

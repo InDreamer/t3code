@@ -67,7 +67,7 @@ import { resolvePaComposerSendMode } from "@t3tools/client-runtime/pa/composer";
 import { fitsPaMessageLimits } from "@t3tools/shared/paCitations";
 import { PaModelPicker } from "./PaModelPicker";
 import { PaApprovalRequest, PaClarifyRequest } from "./PaRequestPanel";
-import { PaContextHairline } from "./PaSessionStatus";
+import { PaContextEdge } from "./PaSessionStatus";
 import { PaSlashCommandMenu } from "./PaSlashCommandMenu";
 import { PaSecretRequestForm, type PaSecretAnswer } from "./PaSecretRequestForm";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
@@ -569,7 +569,7 @@ function PaComposerView({
         <ComposerSurface.Shell>
           <ComposerSurface.Host>
             <ComposerSurface.Main ref={setMenuAnchor}>
-              <PaContextHairline usage={contextUsage} />
+              <PaContextEdge usage={contextUsage} />
               <DeferredComposerCommandMenuLayer open={showSlashMenu} anchor={menuAnchor}>
                 <PaSlashCommandMenu
                   listId={slashListId}

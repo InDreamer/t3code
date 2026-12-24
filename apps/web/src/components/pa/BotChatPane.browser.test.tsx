@@ -1104,12 +1104,12 @@ it("cites a Bot reply into the draft and jumps back to it from the sent quote", 
   expect(CSS.highlights.has("t3-assistant-citation")).toBe(true);
 });
 
-it("shows the context hairline only once the session reports its context usage", async () => {
+it("lights the composer edge only once the session reports its context usage", async () => {
   using spies = new DisposableStack();
   const flow = setup(spies);
   await using screen = await render(flow.view("deep"));
-  const hairline = () => screen.container.querySelector("[data-pa-context-hairline]");
-  expect(hairline()).toBeNull();
+  const edge = () => screen.container.querySelector("[data-pa-context-edge]");
+  expect(edge()).toBeNull();
   await act(() =>
     flow.emit({
       type: "usage.updated",
@@ -1120,10 +1120,10 @@ it("shows the context hairline only once the session reports its context usage",
   );
   await expect
     .element(screen.getByRole("button", { name: /^Context usage/ }))
-    .toHaveAttribute("data-pa-context-hairline");
-  expect(hairline()?.querySelector(".bg-warning")).not.toBeNull();
+    .toHaveAttribute("data-pa-context-edge");
+  expect(edge()?.querySelector(".border-warning")).not.toBeNull();
   // The header no longer carries its own context gauge.
-  expect(screen.container.querySelector("header [data-pa-context-hairline]")).toBeNull();
+  expect(screen.container.querySelector("header [data-pa-context-edge]")).toBeNull();
 });
 
 it("answers a clarify question by option or by custom text, never both", async () => {
