@@ -3,9 +3,17 @@ import { T, useGT } from "gt-react";
 import { KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
+import { paRequestDetail } from "@t3tools/client-runtime/pa/requests";
+
+import { cn } from "~/lib/utils";
 import { SecretRequestField } from "../chat/SecretRequestField";
-import { MessageCopyButton } from "../chat/MessageCopyButton";
 import { Button } from "../ui/button";
+import {
+  PA_REQUEST_BODY,
+  PA_REQUEST_CARD,
+  PA_REQUEST_FOOTER,
+  PaRequestCommand,
+} from "./PaRequestPanel";
 
 export type PaSecretAnswer =
   | { readonly type: "submit"; readonly values: Readonly<Record<string, string>> }
@@ -18,10 +26,12 @@ export type PaSecretAnswer =
 export function PaSecretRequestForm({
   req,
   responding,
+  className,
   onAnswer,
 }: {
   readonly req: PaPendingRequest;
   readonly responding: boolean;
+  readonly className?: string;
   /** Resolves `true` once the engine took the answer. */
   readonly onAnswer: (answer: PaSecretAnswer) => Promise<boolean>;
 }) {
@@ -68,13 +78,16 @@ export function PaSecretRequestForm({
   const inputId = (index: number) => `${formId}-${index}`;
   const single = fields.length === 1;
 
+  const detail = paRequestDetail(req);
+
   return (
     <form
-      className="mb-2 space-y-2.5 rounded-2xl border border-border/80 bg-card/95 p-3.5 shadow-sm backdrop-blur-md"
+      className={cn(PA_REQUEST_CARD, className)}
+      data-pa-request="secret"
       onSubmit={onSubmit}
       autoComplete="off"
     >
-      <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+      <div className="flex shrink-0 items-center gap-2 px-3.5 pt-3 pb-2 text-sm font-medium text-foreground">
         <KeyRoundIcon className="size-4 shrink-0 text-warning" />
         {single ? (
           <label htmlFor={inputId(0)} className="min-w-0 break-words">
@@ -87,47 +100,40 @@ export function PaSecretRequestForm({
         )}
       </div>
 
-      {req.detail ? (
-        <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-          {req.detail}
-        </p>
-      ) : null}
+      <div className={PA_REQUEST_BODY}>
+        {detail ? (
+          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+            {detail}
+          </p>
+        ) : null}
 
-      {req.command ? (
-        <div className="relative rounded-lg border border-border/60 bg-muted/40 px-3 py-2">
-          <div className="flex items-start justify-between gap-2">
-            <pre className="max-h-36 flex-1 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5 text-foreground select-text">
-              {req.command}
-            </pre>
-            <MessageCopyButton text={req.command} label={gt("Copy command")} variant="ghost" />
-          </div>
+        {req.command ? <PaRequestCommand command={req.command} /> : null}
+
+        <div className="flex min-w-0 flex-col gap-2">
+          {fields.map((field, index) => (
+            <SecretRequestField
+              maxLength={16000}
+              key={field.id}
+              id={inputId(index)}
+              input={{
+                key: field.id,
+                label: field.label,
+                placeholder: field.placeholder ?? "",
+                secret: field.secret !== false,
+              }}
+              // A single input is labelled by the card title.
+              label={single ? undefined : field.label}
+              value={values[field.id] ?? ""}
+              disabled={busy}
+              invalid={false}
+              describedBy={noticeId}
+              onChange={(value) => setValues((current) => ({ ...current, [field.id]: value }))}
+            />
+          ))}
         </div>
-      ) : null}
-
-      <div className="flex min-w-0 flex-col gap-2">
-        {fields.map((field, index) => (
-          <SecretRequestField
-            maxLength={16000}
-            key={field.id}
-            id={inputId(index)}
-            input={{
-              key: field.id,
-              label: field.label,
-              placeholder: field.placeholder ?? "",
-              secret: field.secret !== false,
-            }}
-            // A single input is labelled by the card title.
-            label={single ? undefined : field.label}
-            value={values[field.id] ?? ""}
-            disabled={busy}
-            invalid={false}
-            describedBy={noticeId}
-            onChange={(value) => setValues((current) => ({ ...current, [field.id]: value }))}
-          />
-        ))}
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div className={cn(PA_REQUEST_FOOTER, "justify-between")}>
         <p
           id={noticeId}
           className="flex min-w-0 grow basis-52 items-center gap-1.5 text-xs text-muted-foreground"

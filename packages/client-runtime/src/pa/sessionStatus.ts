@@ -34,3 +34,17 @@ export function paContextWindowSnapshot(usage: PaContextUsage): ContextWindowSna
     updatedAt: "",
   };
 }
+
+/** At this share of the window the context meter turns to a warning. */
+const PA_CONTEXT_WARNING_PERCENT = 80;
+
+/** The composer's context hairline: how full it reads, and whether that warrants a warning. */
+export function paContextMeter(usage: PaContextUsage): {
+  readonly percent: number | null;
+  readonly warning: boolean;
+} {
+  const max = usage.contextMax !== null && usage.contextMax > 0 ? usage.contextMax : null;
+  const reported = max === null ? null : (usage.contextPercent ?? (usage.contextUsed / max) * 100);
+  const percent = reported === null ? null : Math.min(100, Math.max(0, reported));
+  return { percent, warning: percent !== null && percent >= PA_CONTEXT_WARNING_PERCENT };
+}

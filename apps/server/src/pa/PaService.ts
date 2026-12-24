@@ -1,5 +1,6 @@
 import {
   makePaBotId,
+  PA_MESSAGE_MAX_CHARS,
   PaError,
   parsePaBotId,
   paProfileDescription,
@@ -44,12 +45,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeCrypto from "node:crypto";
+import { expandPaCitationsForEngine } from "@t3tools/shared/paCitations";
 
 import * as ServerConfig from "../config.ts";
 import { HermesPaAdapter } from "./adapters/hermes/HermesPaAdapter.ts";
 import { DEFAULT_PA_HUB_OPTIONS, PaSessionHub, type PaHubOptions } from "./PaSessionHub.ts";
 import { defaultVisualForBot, PaStore } from "./PaStore.ts";
 import { PaAttachmentStore } from "./PaAttachmentStore.ts";
+import { PaCitationStore } from "./PaCitationStore.ts";
 import { isPaInputRefusal, latestTranscriptReply } from "./types.ts";
 import type { PaAgentRow, PaCommandScope, PaEngineInstance } from "./types.ts";
 
@@ -168,6 +171,7 @@ export interface PaServiceInternals extends PaServiceShape {
 export function makePaService(options: {
   readonly store: PaStore;
   readonly attachmentStore?: PaAttachmentStore;
+  readonly citationStore?: PaCitationStore;
   readonly instances: ReadonlyArray<PaEngineInstance>;
   readonly hub?: PaHubOptions;
   /** Short TTL for reusing recent roster rows across rapid polls/surfaces; 0 disables. */
@@ -698,8 +702,16 @@ export function makePaService(options: {
         ),
       ),
     );
+    const citations = options.citationStore;
+    const cited = citations
+      ? yield* fromSync(() => citations.hydrate(botId, sessionId, messages)).pipe(
+          Effect.catch(() =>
+            Effect.logWarning("PA citations could not be hydrated").pipe(Effect.as(messages)),
+          ),
+        )
+      : messages;
     const result: PaGetMessagesResult = {
-      messages,
+      messages: cited,
       nextCursor: page.nextCursor,
       ...(page.reset ? { reset: true } : {}),
     };
@@ -731,9 +743,14 @@ export function makePaService(options: {
     const uploads = input.attachments ?? [];
     if (!input.text.trim() && !uploads.length)
       return yield* new PaError({ reason: "Invalid", message: "Message cannot be empty" });
+    const text = expandPaCitationsForEngine(input.text);
+    if (text.length > PA_MESSAGE_MAX_CHARS)
+      return yield* new PaError({ reason: "Invalid", message: "Message is too long" });
+    const citations = text === input.text ? undefined : options.citationStore;
     const caps = instance.capabilities.attachments;
     const storage = options.attachmentStore;
-    const inputId = input.inputId?.trim() || (uploads.length ? NodeCrypto.randomUUID() : undefined);
+    const inputId =
+      input.inputId?.trim() || (uploads.length || citations ? NodeCrypto.randomUUID() : undefined);
     if (uploads.length && (!caps || !storage)) return yield* unsupported(instance, "attachments");
     const sessionKey = uploads.length
       ? yield* fromPromise(() => attachmentSession(instance, agentRef, botId, input.sessionId))
@@ -745,13 +762,31 @@ export function makePaService(options: {
     const local =
       inputId && uploads.length && caps && storage
         ? yield* fromPromise(() =>
-            storage.claim(botId, sessionKey, inputId, input.text.trim(), uploads, caps),
+            storage.claim(botId, sessionKey, inputId, text.trim(), uploads, caps),
           )
         : [];
+    const citationInputId = citations ? inputId : undefined;
+    let newCitation = false;
+    if (citations && citationInputId) {
+      // Recorded once the send is admissible, before it runs, so a racing transcript read restores it.
+      newCitation = yield* fromSync(() =>
+        citations.remember(botId, {
+          sessionId: input.sessionId,
+          engineText: text,
+          text: input.text.trim(),
+          inputId: citationInputId,
+          at: nowMs(),
+        }),
+      ).pipe(
+        Effect.catch(() =>
+          Effect.logWarning("PA citations could not be recorded").pipe(Effect.as(false)),
+        ),
+      );
+    }
     const feed = hubs.get(hubKey(botId, input.sessionId));
     const priorRevision = feed?.currentTurnRevision;
     const result = yield* fromPromise(() =>
-      instance.sendMessage(agentRef, input.sessionId, input.text, {
+      instance.sendMessage(agentRef, input.sessionId, text, {
         inputId,
         queued: input.queued,
         ...(local.length && storage && inputId
@@ -768,6 +803,17 @@ export function makePaService(options: {
       }),
     ).pipe(
       Effect.tapError((err) => {
+        if (
+          citations &&
+          citationInputId &&
+          isPaInputRefusal(err, newCitation && priorClaim === undefined)
+        ) {
+          try {
+            citations.forgetPending(botId, input.sessionId, citationInputId, input.text.trim());
+          } catch {
+            // The record only restores links; a stale one matches nothing the engine stored.
+          }
+        }
         if (
           !local.length ||
           !inputId ||
@@ -788,6 +834,17 @@ export function makePaService(options: {
       feed?.admittedTurn(priorRevision);
     if (result.kind === "output" && local.length && storage && inputId)
       yield* fromSync(() => storage.unclaim(botId, sessionKey, inputId));
+    if (citations && citationInputId) {
+      const submissionId = result.kind === "turn" ? result.submissionId : undefined;
+      const admissionId = result.kind === "turn" ? result.admissionId : undefined;
+      yield* fromSync(() =>
+        result.kind === "output"
+          ? citations.forgetPending(botId, input.sessionId, citationInputId, input.text.trim())
+          : submissionId || admissionId
+            ? citations.admitted(botId, input.sessionId, citationInputId, submissionId, admissionId)
+            : undefined,
+      ).pipe(Effect.catch(() => Effect.logWarning("PA citations could not be recorded")));
+    }
     if (result.kind === "turn" && local.length && storage && inputId) {
       const submissionId = result.submissionId;
       if (submissionId) {
@@ -803,7 +860,7 @@ export function makePaService(options: {
           .get(hubKey(botId, input.sessionId))
           ?.describeQueuedAttachments(
             result.admissionId ?? submissionId,
-            input.text.trim().slice(0, 1024),
+            text.trim().slice(0, 1024),
             local.length,
           );
       }
@@ -811,7 +868,7 @@ export function makePaService(options: {
     }
     if (result.kind === "output" && result.output) {
       // The engine keeps no record of a command's output: other viewers see it from the feed.
-      hubs.get(hubKey(botId, input.sessionId))?.publishNotice(result.output, input.inputId);
+      hubs.get(hubKey(botId, input.sessionId))?.publishNotice(result.output, inputId);
     }
     return result;
   });
@@ -829,12 +886,30 @@ export function makePaService(options: {
   });
 
   const steerSession = Effect.fn("PaService.steerSession")(function* (input: PaSteerSessionInput) {
-    const { instance, agentRef } = yield* resolveBot(input.botId);
+    const { instance, agentRef, botId } = yield* resolveBot(input.botId);
     const steer = instance.steerSession;
     if (!steer || instance.capabilities.execution.steer !== true) {
       return yield* unsupported(instance, "steering a running turn");
     }
-    return yield* fromPromise(() => steer(agentRef, input.sessionId, input.text));
+    const text = expandPaCitationsForEngine(input.text);
+    if (text.length > PA_MESSAGE_MAX_CHARS)
+      return yield* new PaError({ reason: "Invalid", message: "Message is too long" });
+    const result = yield* fromPromise(() => steer(agentRef, input.sessionId, text));
+    const citations = text === input.text ? undefined : options.citationStore;
+    if (citations && result.status === "delivered") {
+      // The engine stores a steer as a plain user row with no submission of its own.
+      yield* fromSync(() =>
+        citations.remember(botId, {
+          sessionId: input.sessionId,
+          engineText: text,
+          text: input.text.trim(),
+          inputId: NodeCrypto.randomUUID(),
+          steer: true,
+          at: nowMs(),
+        }),
+      ).pipe(Effect.catch(() => Effect.logWarning("PA citations could not be recorded")));
+    }
+    return result;
   });
 
   const manageQueuedItem = Effect.fn("PaService.manageQueuedItem")(function* (
@@ -883,7 +958,20 @@ export function makePaService(options: {
         journalInputId,
       ),
     );
+    const citations = options.citationStore;
+    if (citations && input.action === "steer") {
+      yield* fromSync(() => citations.markSteered(input.botId, input.sessionId, input.itemId)).pipe(
+        Effect.catch(() => Effect.logWarning("Steered PA citations could not be updated")),
+      );
+    }
     if (result && input.action === "cancel") {
+      if (citations && result.cancelledInputId) {
+        yield* fromSync(() =>
+          citations.forget(input.botId, input.sessionId, result.cancelledInputId),
+        ).pipe(
+          Effect.catch(() => Effect.logWarning("Cancelled PA citations could not be removed")),
+        );
+      }
       yield* fromSync(() => {
         const storage = options.attachmentStore;
         const record =
@@ -1330,6 +1418,7 @@ export const layer = Layer.effect(
     const service = makePaService({
       store,
       attachmentStore: new PaAttachmentStore(config.stateDir, config.attachmentsDir),
+      citationStore: new PaCitationStore(config.stateDir),
       instances: [new HermesPaAdapter({ store })],
       rosterCacheTtlMs: PRODUCTION_ROSTER_CACHE_TTL_MS,
     });

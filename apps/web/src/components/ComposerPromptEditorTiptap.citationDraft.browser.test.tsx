@@ -3,6 +3,7 @@ import {
   serializeAssistantCitation,
   withAssistantCitationComment,
 } from "@t3tools/shared/assistantCitations";
+import { fitsPaMessageLimits } from "@t3tools/shared/paCitations";
 import { createRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -34,12 +35,14 @@ function Composer({
   disabled = false,
   send = "clears",
   initialPrompt = promptBefore,
+  pa = false,
 }: {
   question: boolean;
   editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
   disabled?: boolean;
   send?: "clears" | "blocked" | "refusedLater";
   initialPrompt?: string;
+  pa?: boolean;
 }) {
   const [prompt, setPrompt] = useState(initialPrompt);
   const [answer, setAnswer] = useState("");
@@ -56,6 +59,7 @@ function Composer({
       </div>
       <output data-prompt={prompt} data-answer={answer} />
       <ComposerPromptEditor
+        {...(pa ? { citationsOnly: true, validateCitationDraft: fitsPaMessageLimits } : {})}
         editorRef={editorRef}
         value={question ? answer : prompt}
         cursor={0}
@@ -233,4 +237,22 @@ it("cancels a new citation while dictation makes the composer read-only", async 
 
   await expect.element(page.getByLabelText("Comment on selected text")).not.toBeInTheDocument();
   expect(screen.container.querySelector("output")?.dataset.prompt).toBe("See ");
+});
+
+it("keeps an oversized PA citation comment open and accepts a shorter edit", async () => {
+  const initialPrompt = `${"x".repeat(63_930)} ${serializeAssistantCitation(citation)} `;
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  await using screen = await render(
+    <Composer pa question={false} editorRef={editorRef} initialPrompt={initialPrompt} />,
+  );
+  await page.getByLabelText("Add comment to citation").click();
+  const comment = page.getByLabelText("Comment on selected text");
+  await comment.fill("y".repeat(100));
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await expect.element(comment).toBeVisible();
+  expect(screen.container.querySelector("output")?.dataset.prompt).toBe(initialPrompt);
+  await comment.fill("OK");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(comment).not.toBeInTheDocument();
+  expect(screen.container.querySelector("output")?.dataset.prompt).toContain("comment=OK");
 });

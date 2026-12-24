@@ -443,6 +443,10 @@
       "types": "./src/pa/reasoning.ts",
       "default": "./src/pa/reasoning.ts"
     },
+    "./pa/requests": {
+      "types": "./src/pa/requests.ts",
+      "default": "./src/pa/requests.ts"
+    },
     "./pa/roster": {
       "types": "./src/pa/roster.ts",
       "default": "./src/pa/roster.ts"

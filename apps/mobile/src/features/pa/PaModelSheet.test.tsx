@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import type { PaClient } from "./paApi";
-import { PaModelSheet } from "./PaModelSheet";
+import { PaModelSettingsTab, PaModelSheet } from "./PaModelSheet";
 import { paModelCatalogs } from "./usePaModelCatalog";
 
 const ui = vi.hoisted(() => ({
@@ -203,54 +203,86 @@ const catalog: PaModelCatalog = {
 
 afterEach(() => paModelCatalogs.clear());
 
-it.each([
-  ["keepDrafts", "profile"],
-  ["keepDrafts", "toggles"],
-  ["keepDrafts", "schedules"],
-  ["close", "profile"],
-] as const)(
-  "preserves the settings stack on failure and pops the right sheets on success (%s)",
-  async (fromSettings, draftTab) => {
-    ui.sessionId = "selected";
-    ui.dispatch.mockClear();
-    ui.models.mockResolvedValue(catalog);
-    ui.select.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce({
+it("applies a pick at once, confirmed, and keeps the sheet open after a failure", async () => {
+  ui.sessionId = "selected";
+  ui.dispatch.mockClear();
+  ui.goBack.mockClear();
+  ui.select.mockReset();
+  ui.models.mockResolvedValue(catalog);
+  ui.select.mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValueOnce({
+    status: "applied",
+    current: { model: "another", provider: "p" },
+  });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(<PaModelSheet route={{ params: { environmentId: "env", botId: "picked" } }} />),
+  );
+  const model = button(container, "another")!;
+  await act(async () => model.click());
+  expect(container.textContent).toContain("Unavailable");
+  await act(async () => model.click());
+  expect(ui.select).toHaveBeenLastCalledWith({
+    botId: "picked",
+    sessionId: "selected",
+    provider: "p",
+    model: "another",
+    confirm: true,
+  });
+  expect(container.textContent).not.toContain("Unavailable");
+  expect(ui.dispatch).not.toHaveBeenCalled();
+  expect(ui.goBack).not.toHaveBeenCalled();
+});
+
+it("embeds the picker in Bot settings with search, inline effort and folded providers", async () => {
+  ui.sessionId = "open-session";
+  ui.select.mockReset();
+  ui.models.mockResolvedValue({
+    ...catalog,
+    scope: "agent",
+    providers: [
+      ...catalog.providers,
+      { id: "q", label: "Other", tier: "primary", isCurrent: false, models: [{ id: "far" }] },
+    ],
+  });
+  const receipt = Promise.withResolvers<Awaited<ReturnType<PaClient["selectBotModel"]>>>();
+  ui.select.mockReturnValueOnce(receipt.promise);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  await act(async () => root.render(<PaModelSettingsTab environmentId="env" botId="tab" />));
+  expect(button(container, "another")).toBeDefined();
+  expect(button(container, "far")).toBeUndefined();
+  expect(button(container, "Other 1")).toBeDefined();
+  await act(async () => button(container, "High")!.click());
+  // Bot settings edit the Bot default even while a session is open behind them.
+  expect(ui.select).toHaveBeenLastCalledWith({
+    botId: "tab",
+    reasoningEffort: "high",
+    confirm: true,
+  });
+  expect(button(container, "another")?.disabled).toBe(true);
+  ui.sessionId = "another-session";
+  await act(async () => {
+    receipt.resolve({
       status: "applied",
-      current: { model: "another", provider: "p" },
+      current: { model: "current", provider: "p", reasoningEffort: "high" },
     });
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
-    await act(async () =>
-      root.render(
-        <PaModelSheet
-          route={{
-            params: { environmentId: "env", botId: "settings-bot", fromSettings, draftTab },
-          }}
-        />,
-      ),
-    );
-    const model = [...container.querySelectorAll("button")].find(
-      (item) => item.textContent === "another",
-    )!;
-    await act(async () => model.click());
-    expect(container.textContent).toContain("Unavailable");
-    expect(ui.dispatch).not.toHaveBeenCalled();
-    await act(async () => model.click());
-    expect(ui.dispatch.mock.calls).toEqual([
-      [
-        fromSettings === "close"
-          ? { type: "POP", payload: { count: 2 } }
-          : {
-              type: "POP_TO",
-              name: "PaBotSettings",
-              params: { environmentId: "env", botId: "settings-bot", tab: draftTab },
-            },
-      ],
-    ]);
-  },
-);
+    await receipt.promise;
+  });
+  expect(button(container, "another")?.disabled).toBe(false);
+  const search = container.querySelector("input")!;
+  await act(async () => {
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    setValue.call(search, "far");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(button(container, "far")).toBeDefined();
+  expect(button(container, "another")).toBeUndefined();
+});
 
 it.each(["model", "reasoning"])(
   "applies a late %s result to the session that requested it",
@@ -276,14 +308,11 @@ it.each(["model", "reasoning"])(
     await show();
     const receipt = Promise.withResolvers<Awaited<ReturnType<PaClient["selectBotModel"]>>>();
     if (kind === "reasoning") {
-      ui.select.mockResolvedValueOnce({ status: "confirmRequired", message: "Confirm effort" });
       ui.nestedBack.mockClear();
-      await act(async () => button("High").click());
-      // The effort page returns to the list, where the confirmation shows.
-      expect(ui.nestedBack).toHaveBeenCalledTimes(1);
-      expect(container.textContent).toContain("Confirm effort");
       ui.select.mockReturnValueOnce(receipt.promise);
-      act(() => button("Confirm switch").click());
+      act(() => button("High").click());
+      // The effort page returns to the list, which shows the outcome.
+      expect(ui.nestedBack).toHaveBeenCalledTimes(1);
       expect(ui.select).toHaveBeenLastCalledWith({
         botId,
         sessionId: "original",
@@ -358,7 +387,7 @@ async function renderSheet(botId: string, query?: string) {
   return { container, [Symbol.dispose]: () => act(() => root.unmount()) };
 }
 
-it("folds detected providers behind their header, opens them on tap or search, and closes from the bar", async () => {
+it("folds every provider but the current one behind its header, opens them on tap or search, and closes from the bar", async () => {
   ui.sessionId = "detected";
   ui.goBack.mockClear();
   ui.navigate.mockClear();

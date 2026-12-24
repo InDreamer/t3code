@@ -1,9 +1,24 @@
-import type { PaClarifyAnswer, PaPendingRequest } from "@t3tools/contracts";
-import { T, useGT } from "gt-react-native";
-import { useRef, useState } from "react";
-import { Pressable, View } from "react-native";
+import {
+  buildPaClarifyAnswers,
+  paClarifyPrompt,
+  paClarifyQuestion,
+  paRequestDetail,
+  paRequestTitle,
+  type PaClarifyDrafts,
+} from "@t3tools/client-runtime/pa/requests";
+import {
+  isPendingUserInputOptionSelected,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
+import type { PaPendingRequest } from "@t3tools/contracts";
+import { Plural, T, useGT, Var } from "gt-react-native";
+import { useRef, useState, type ReactNode } from "react";
+import { Pressable, ScrollView, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { ControlPill } from "../../components/ui/ControlPill";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
@@ -11,17 +26,16 @@ import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { useMountedRef } from "../../lib/useMountedRef";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import type { PaClarifyAnswers, PaSecretAnswer } from "./paBotChat";
+import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import type { PaSecretAnswer } from "./paBotChat";
 
 function RequestCommand(props: { readonly command: string }) {
   const gt = useGT();
   return (
     <View className="flex-row items-start gap-2 rounded-lg border border-border-subtle bg-subtle px-3 py-2">
-      <Text
-        selectable
-        className="min-w-0 flex-1 font-mono text-xs text-foreground"
-        numberOfLines={8}
-      >
+      <Text selectable className="min-w-0 flex-1 font-mono text-xs text-foreground">
         {props.command}
       </Text>
       <Pressable
@@ -37,52 +51,88 @@ function RequestCommand(props: { readonly command: string }) {
 }
 
 function CardTitle(props: {
-  readonly icon: "terminal" | "questionmark.bubble" | "exclamationmark.shield";
+  readonly icon: "terminal" | "exclamationmark.shield";
   readonly title: string;
 }) {
   return (
     <View className="flex-row items-center gap-2">
-      <SymbolView
-        name={props.icon}
-        size={15}
-        tintColorClassName={
-          props.icon === "questionmark.bubble" ? "accent-primary" : "accent-warning"
-        }
-      />
+      <SymbolView name={props.icon} size={15} tintColorClassName="accent-warning" />
       <Text className="min-w-0 flex-1 text-sm font-t3-medium text-foreground">{props.title}</Text>
     </View>
   );
 }
 
-/** An approval or a clarifying question the running turn waits on. */
-export function PaPendingRequestCard(props: {
+function RequestDetail(props: { readonly request: PaPendingRequest }) {
+  const detail = paRequestDetail(props.request);
+  return detail ? (
+    <Text selectable className="text-xs text-foreground-muted">
+      {detail}
+    </Text>
+  ) : null;
+}
+
+/**
+ * A request card whose header and actions stay put while the middle scrolls, so a long command
+ * or question never pushes the buttons out of reach.
+ */
+function PinnedCard(props: {
+  readonly maxHeight: number;
+  readonly header: ReactNode;
+  readonly footer: ReactNode;
+  readonly children: ReactNode;
+  readonly testID?: string;
+}) {
+  return (
+    <View
+      testID={props.testID}
+      className="gap-2.5 overflow-hidden rounded-[20px] border border-border bg-card-alt p-4"
+      style={{ maxHeight: props.maxHeight }}
+    >
+      {props.header}
+      <ScrollView
+        bounces={false}
+        className="min-h-0"
+        contentContainerClassName="gap-2.5 pb-1"
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+        style={{ flexShrink: 1 }}
+      >
+        {props.children}
+      </ScrollView>
+      {props.footer}
+    </View>
+  );
+}
+
+function QuestionMarkdown(props: { readonly markdown: string }) {
+  const styles = useMarkdownPreviewStyles();
+  return (
+    <SelectableMarkdownText
+      markdown={props.markdown}
+      textStyle={styles.nativeTextStyle}
+      onLinkPress={(href) => void tryOpenWebLink(href, "markdown-link")}
+      preserveSoftBreaks
+    />
+  );
+}
+
+/** A command approval the running turn waits on. */
+export function PaApprovalRequestCard(props: {
   readonly request: PaPendingRequest;
   readonly responding: boolean;
-  readonly answers: PaClarifyAnswers;
-  readonly onAnswerChange: (questionId: string, value: PaClarifyAnswer) => void;
-  readonly onRespond: (decision?: string) => void;
+  readonly maxHeight: number;
+  readonly onRespond: (decision: string) => void;
 }) {
   const gt = useGT();
   const { request } = props;
   return (
-    <View className="gap-2.5 rounded-2xl border border-border bg-card p-3.5">
-      <CardTitle
-        icon={request.kind === "approval" ? "terminal" : "questionmark.bubble"}
-        title={
-          request.title ||
-          (request.kind === "approval"
-            ? gt("Approval required")
-            : gt("The bot needs more information"))
-        }
-      />
-      {request.detail ? (
-        <Text selectable className="text-xs text-foreground-muted">
-          {request.detail}
-        </Text>
-      ) : null}
-      {request.command ? <RequestCommand command={request.command} /> : null}
-      {request.kind === "approval" ? (
-        <View className="flex-row flex-wrap gap-2">
+    <PinnedCard
+      testID="pa-approval-request"
+      maxHeight={props.maxHeight}
+      header={<CardTitle icon="terminal" title={request.title || gt("Approval required")} />}
+      footer={
+        <View className="flex-row flex-wrap justify-end gap-2">
           {(request.options ?? []).map((option, index) => (
             <Button
               key={option.id}
@@ -94,81 +144,223 @@ export function PaPendingRequestCard(props: {
             />
           ))}
         </View>
-      ) : request.questions?.length ? (
-        <View className="gap-3">
-          {request.questions.map((question) => {
-            const answer = props.answers[question.id];
-            const text = typeof answer === "string" ? answer : "";
-            const selected = Array.isArray(answer) ? answer : [];
-            const picked = (option: string) =>
-              question.multiSelect ? selected.includes(option) : text === option;
-            const pick = (option: string): PaClarifyAnswer =>
-              question.multiSelect
-                ? selected.includes(option)
-                  ? selected.filter((item) => item !== option)
-                  : [...selected, option]
-                : option;
-            return (
-              <View key={question.id} className="gap-1.5">
-                <Text className="text-xs font-t3-medium text-foreground">{question.prompt}</Text>
-                {question.options?.map((option, index) => (
-                  <Pressable
-                    key={option}
-                    accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
-                    accessibilityState={{ checked: picked(option), disabled: props.responding }}
-                    disabled={props.responding}
-                    onPress={() => props.onAnswerChange(question.id, pick(option))}
-                    className={cn(
-                      "flex-row items-center gap-2 rounded-xl border px-3 py-2.5 active:opacity-70",
-                      picked(option) ? "border-primary bg-subtle" : "border-border-subtle",
-                    )}
-                  >
-                    {question.multiSelect ? (
+      }
+    >
+      <RequestDetail request={request} />
+      {request.command ? <RequestCommand command={request.command} /> : null}
+    </PinnedCard>
+  );
+}
+
+/**
+ * The Bot's questions in place of the composer, laid out like Code's pending user input: an
+ * option is a choice of its own and a typed answer replaces it, never both.
+ */
+export function PaClarifyRequestCard(props: {
+  readonly request: PaPendingRequest;
+  readonly responding: boolean;
+  readonly canOperate: boolean;
+  readonly drafts: PaClarifyDrafts;
+  readonly maxHeight: number;
+  readonly onDraftChange: (questionId: string, draft: PendingUserInputDraftAnswer) => void;
+  readonly onSubmit: () => void;
+  /** Present while the turn runs and can be interrupted. */
+  readonly onStop?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const [collapsed, setCollapsed] = useState(false);
+  const { request } = props;
+  const questions = request.questions ?? [];
+  const count = questions.length;
+  const disabled = props.responding || !props.canOperate;
+  const answers = buildPaClarifyAnswers(request, props.drafts);
+  const title = paRequestTitle(request);
+  const stop = props.onStop ? (
+    <ControlPill
+      accessibilityLabel={gt("Stop", { $context: "verb, stops the thread" })}
+      icon="stop.fill"
+      variant="danger"
+      className="h-9 w-9"
+      disabled={!props.canOperate}
+      onPress={props.onStop}
+    />
+  ) : null;
+  const eyebrow = (
+    <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+      <T>User input needed</T>
+    </Text>
+  );
+
+  if (collapsed) {
+    return (
+      <View
+        testID="pa-clarify-request"
+        className="flex-row items-center gap-2 rounded-full border border-border bg-card-alt py-1.5 pl-4 pr-1.5"
+      >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt(
+            "{count, plural, one {Expand user input, {count} question} other {Expand user input, {count} questions}}",
+            { count },
+          )}
+          onPress={() => setCollapsed(false)}
+          className="min-h-10 flex-1 flex-row items-center gap-2 active:opacity-70"
+        >
+          {eyebrow}
+          <Text className="font-sans text-xs text-foreground-muted">
+            <T>
+              <Plural
+                n={count}
+                one={
+                  <>
+                    <Var>{count}</Var> question
+                  </>
+                }
+                other={
+                  <>
+                    <Var>{count}</Var> questions
+                  </>
+                }
+              />
+            </T>
+          </Text>
+          <View className="flex-1" />
+          <SymbolView
+            name="chevron.up"
+            size={12}
+            tintColorClassName="accent-icon-subtle"
+            type="monochrome"
+          />
+        </Pressable>
+        {stop}
+      </View>
+    );
+  }
+
+  return (
+    <PinnedCard
+      testID="pa-clarify-request"
+      maxHeight={props.maxHeight}
+      header={
+        <View className="flex-row items-start gap-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt("Collapse user input")}
+            onPress={() => setCollapsed(true)}
+            className="flex-1 flex-row items-start gap-2"
+          >
+            <View className="flex-1 gap-2.5">
+              {eyebrow}
+              <Text className="font-t3-bold text-lg text-foreground">
+                {title ?? <T>Fill in the pending answers</T>}
+              </Text>
+            </View>
+            <View className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong">
+              <SymbolView
+                name="chevron.down"
+                size={13}
+                tintColorClassName="accent-icon-subtle"
+                type="monochrome"
+              />
+            </View>
+          </Pressable>
+          {stop}
+        </View>
+      }
+      footer={
+        <>
+          <Button
+            label={gt("Submit answers")}
+            fullWidth
+            tone={answers ? "primary" : "secondary"}
+            disabled={disabled || answers === null}
+            onPress={props.onSubmit}
+          />
+          {!props.canOperate ? (
+            <Text className="font-sans text-xs text-foreground-tertiary">
+              <T>This connection cannot submit answers.</T>
+            </Text>
+          ) : null}
+        </>
+      }
+    >
+      <RequestDetail request={request} />
+      {questions.map((question, index) => {
+        const shape = paClarifyQuestion(question);
+        const draft = props.drafts[question.id];
+        const options = question.options ?? [];
+        return (
+          <View key={question.id} className="gap-2 pt-1">
+            <Text className="font-t3-bold text-xs uppercase tracking-[1px] text-foreground-muted">
+              {gt("Question {number}", { number: index + 1 })}
+            </Text>
+            <QuestionMarkdown markdown={paClarifyPrompt(request, question)} />
+            {options.length ? (
+              <View className="gap-2">
+                {options.map((option) => {
+                  const selected = isPendingUserInputOptionSelected(shape, draft, option);
+                  return (
+                    <Pressable
+                      key={option}
+                      accessibilityRole={question.multiSelect ? "checkbox" : "radio"}
+                      accessibilityLabel={option}
+                      accessibilityState={{ checked: selected, disabled }}
+                      disabled={disabled}
+                      onPress={() =>
+                        props.onDraftChange(
+                          question.id,
+                          togglePendingUserInputOptionSelection(shape, draft, option),
+                        )
+                      }
+                      className={cn(
+                        "min-h-12 w-full flex-row items-center gap-2.5 rounded-2xl border px-3.5 py-3",
+                        selected ? "border-primary bg-primary/10" : "border-border bg-input",
+                      )}
+                    >
                       <SymbolView
-                        name={picked(option) ? "checkmark.circle.fill" : "circle"}
-                        size={16}
-                        tintColorClassName={
-                          picked(option) ? "accent-primary" : "accent-icon-subtle"
+                        name={
+                          selected
+                            ? question.multiSelect
+                              ? "checkmark.circle.fill"
+                              : "circle.inset.filled"
+                            : "circle"
                         }
+                        size={16}
+                        tintColorClassName={selected ? "accent-primary" : "accent-icon-subtle"}
                       />
-                    ) : (
                       <Text
                         className={cn(
-                          "w-5 text-center font-mono text-2xs",
-                          picked(option) ? "text-primary-text" : "text-foreground-tertiary",
+                          "min-w-0 flex-1 font-t3-bold text-sm",
+                          selected ? "text-foreground" : "text-foreground-secondary",
                         )}
                       >
-                        {index + 1}
+                        {option}
                       </Text>
-                    )}
-                    <Text className="min-w-0 flex-1 text-sm text-foreground">{option}</Text>
-                  </Pressable>
-                ))}
-                {question.multiSelect ? null : (
-                  <TextInput
-                    accessibilityLabel={question.prompt}
-                    placeholder={gt("Enter your reply…")}
-                    placeholderTextColorClassName="accent-foreground-muted"
-                    editable={!props.responding}
-                    value={text}
-                    onChangeText={(value) => props.onAnswerChange(question.id, value)}
-                    className="rounded-xl border border-input-border bg-input px-3 py-2 text-sm text-foreground"
-                  />
-                )}
+                    </Pressable>
+                  );
+                })}
               </View>
-            );
-          })}
-          <View className="items-end">
-            <Button
-              size="compact"
-              label={gt("Submit answer")}
-              disabled={props.responding}
-              onPress={() => props.onRespond()}
+            ) : null}
+            <TextInput
+              accessibilityLabel={gt("Custom answer")}
+              placeholder={options.length ? gt("Or type a custom answer") : gt("Type your answer")}
+              placeholderTextColorClassName="accent-foreground-muted"
+              editable={!disabled}
+              multiline
+              maxLength={16000}
+              value={draft?.customAnswer ?? ""}
+              onChangeText={(value) =>
+                props.onDraftChange(
+                  question.id,
+                  setPendingUserInputCustomAnswer(shape, draft, value),
+                )
+              }
+              className="min-h-12 rounded-2xl border border-input-border bg-input px-3.5 py-3 text-sm text-foreground"
             />
           </View>
-        </View>
-      ) : null}
-    </View>
+        );
+      })}
+    </PinnedCard>
   );
 }
 
@@ -179,6 +371,7 @@ export function PaPendingRequestCard(props: {
 export function PaSecretRequestCard(props: {
   readonly request: PaPendingRequest;
   readonly responding: boolean;
+  readonly maxHeight: number;
   /** Resolves true once the engine took the answer. */
   readonly onAnswer: (answer: PaSecretAnswer) => Promise<boolean>;
 }) {
@@ -208,16 +401,43 @@ export function PaSecretRequestCard(props: {
     if (canSubmit(answers) && !busy) void send({ type: "submit", values: answers });
   };
   return (
-    <View className="gap-2.5 rounded-2xl border border-border bg-card p-3.5">
-      <CardTitle
-        icon="exclamationmark.shield"
-        title={props.request.title || gt("The bot needs a credential")}
-      />
-      {props.request.detail ? (
-        <Text selectable className="text-xs text-foreground-muted">
-          {props.request.detail}
-        </Text>
-      ) : null}
+    <PinnedCard
+      testID="pa-secret-request"
+      maxHeight={props.maxHeight}
+      header={
+        <CardTitle
+          icon="exclamationmark.shield"
+          title={props.request.title || gt("The bot needs a credential")}
+        />
+      }
+      footer={
+        <>
+          <View className="flex-row items-center gap-1.5">
+            <SymbolView name="checkmark.circle" size={13} tintColorClassName="accent-icon-subtle" />
+            <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
+              {props.request.sideEffectNotice ??
+                gt("Only this bot receives your answer. It stays out of the conversation.")}
+            </Text>
+          </View>
+          <View className="flex-row justify-end gap-2">
+            <Button
+              size="compact"
+              tone="text"
+              label={gt("Skip")}
+              disabled={busy}
+              onPress={() => void send({ type: "skip" })}
+            />
+            <Button
+              size="compact"
+              label={gt("Submit")}
+              disabled={busy || !canSubmit(values)}
+              onPress={() => submit(values)}
+            />
+          </View>
+        </>
+      }
+    >
+      <RequestDetail request={props.request} />
       {props.request.command ? <RequestCommand command={props.request.command} /> : null}
       {fields.map((field, index) => (
         <View key={field.id} className="gap-1">
@@ -243,29 +463,7 @@ export function PaSecretRequestCard(props: {
           />
         </View>
       ))}
-      <View className="flex-row items-center gap-1.5">
-        <SymbolView name="checkmark.circle" size={13} tintColorClassName="accent-icon-subtle" />
-        <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
-          {props.request.sideEffectNotice ??
-            gt("Only this bot receives your answer. It stays out of the conversation.")}
-        </Text>
-      </View>
-      <View className="flex-row justify-end gap-2">
-        <Button
-          size="compact"
-          tone="text"
-          label={gt("Skip")}
-          disabled={busy}
-          onPress={() => void send({ type: "skip" })}
-        />
-        <Button
-          size="compact"
-          label={gt("Submit")}
-          disabled={busy || !canSubmit(values)}
-          onPress={() => submit(values)}
-        />
-      </View>
-    </View>
+    </PinnedCard>
   );
 }
 

@@ -112,7 +112,11 @@ class FakeHermesConnection implements HermesRpcConnection {
   }
 }
 
-function makeAdapter(connections: Record<string, FakeHermesConnection>, store?: PaStore) {
+function makeAdapter(
+  connections: Record<string, FakeHermesConnection>,
+  store?: PaStore,
+  hermesHome = NodePath.join(NodeOS.tmpdir(), "t3-pa-no-hermes-home"),
+) {
   const connectedProfiles: string[] = [];
   const lookups: FakeHermesConnection[] = [];
   const pool = {
@@ -132,7 +136,7 @@ function makeAdapter(connections: Record<string, FakeHermesConnection>, store?: 
     closeAll: () => undefined,
   } as unknown as HermesConnectionPool;
   return {
-    adapter: new HermesPaAdapter({ pool, ...(store ? { store } : {}) }),
+    adapter: new HermesPaAdapter({ pool, hermesHome, ...(store ? { store } : {}) }),
     connectedProfiles,
     lookups,
   };
@@ -631,6 +635,161 @@ describe("HermesPaAdapter profile routing", () => {
       }),
     ).toEqual({ status: "applied", current: { provider: "anthropic", model: "expensive-opus" } });
   });
+
+  it("describes enabled and disabled skills from the catalog and each SKILL.md", async () => {
+    const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-pa-hermes-home-"));
+    try {
+      const skills = NodePath.join(home, "profiles", "feedbot", "skills");
+      const write = async (dir: string, body: string) => {
+        await NodeFSP.mkdir(NodePath.join(skills, dir), { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(skills, dir, "SKILL.md"), body);
+      };
+      await write(
+        "news/scrape",
+        "---\nname: scrape\ndescription: |\n  Pull pages\n  from the web.\nversion: 1\n---\n# Body\n",
+      );
+      await write("news/quoted", '---\nname: quoted\ndescription: "Short: one line"\n---\n');
+      await write("broken", "---\ndescription: [unclosed\n---\n");
+      await write("news/digest", "---\nname: digest\ndescription: Folder text\n---\n");
+      // A symlinked category is followed, a skill's own folder can nest another, and a loop ends.
+      const linked = NodePath.join(home, "linked");
+      await NodeFSP.mkdir(NodePath.join(linked, "watch", "inner"), { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(linked, "watch", "SKILL.md"),
+        "---\nname: watch\ndescription: Watch feeds\n---\n",
+      );
+      await NodeFSP.writeFile(
+        NodePath.join(linked, "watch", "inner", "SKILL.md"),
+        "---\nname: inner\ndescription: Nested skill\n---\n",
+      );
+      await NodeFSP.symlink(linked, NodePath.join(skills, "ops"), "dir");
+      await NodeFSP.symlink(linked, NodePath.join(linked, "loop"), "dir");
+      const defaultConn = new FakeHermesConnection("default");
+      const feedbotConn = new FakeHermesConnection("feedbot");
+      defaultConn.onMethod("profiles.describe", () => ({
+        name: "feedbot",
+        skills: [
+          { name: "digest", enabled: true },
+          { name: "scrape", enabled: false },
+          { name: "quoted", enabled: true },
+          { name: "broken", enabled: true },
+          { name: "watch", enabled: false },
+          { name: "inner", enabled: true },
+        ],
+      }));
+      // `skills.manage` lists only enabled skills; the disabled ones keep their folder's category.
+      feedbotConn.onMethod("skills.manage", () => ({ skills: { news: ["digest"] } }));
+      // Real `commands.catalog`: skills hold usage only; descriptions ride in `pairs`.
+      feedbotConn.onMethod("commands.catalog", () => ({
+        pairs: [
+          ["/help", "Show help"],
+          ["/digest", "Daily   digest\nof news"],
+          ["/quoted", "Skill"],
+        ],
+        categories: [{ name: "Session", pairs: [["/help", "Show help"]] }],
+        skills: {
+          "/digest": { usage: 3, origin: "local" },
+          "/quoted": { usage: 0, origin: "local" },
+        },
+      }));
+      const { adapter } = makeAdapter(
+        { default: defaultConn, feedbot: feedbotConn },
+        undefined,
+        home,
+      );
+      const config = await adapter.config.get("feedbot");
+      const section = config.sections.find((item) => item.id === "skills");
+      expect(section?.kind === "toggleList" && section.items).toEqual([
+        {
+          id: "digest",
+          label: "digest",
+          description: "Daily digest of news",
+          group: "news",
+          enabled: true,
+        },
+        {
+          id: "scrape",
+          label: "scrape",
+          description: "Pull pages from the web.",
+          group: "news",
+          enabled: false,
+        },
+        {
+          id: "quoted",
+          label: "quoted",
+          description: "Short: one line",
+          group: "news",
+          enabled: true,
+        },
+        { id: "broken", label: "broken", enabled: true },
+        { id: "watch", label: "watch", description: "Watch feeds", group: "ops", enabled: false },
+        { id: "inner", label: "inner", description: "Nested skill", group: "ops", enabled: true },
+      ]);
+    } finally {
+      await NodeFSP.rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["root", "profile", "LOCALAPPDATA"] as const)(
+    "finds skills from %s and caches them per profile",
+    async (source) => {
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-pa-hermes-env-"));
+      const root = source === "LOCALAPPDATA" ? NodePath.join(home, "hermes") : home;
+      vi.stubEnv(
+        "HERMES_HOME",
+        source === "profile"
+          ? NodePath.join(root, "profiles", "active")
+          : source === "root"
+            ? root
+            : undefined,
+      );
+      vi.stubEnv("LOCALAPPDATA", home);
+      try {
+        const skill = NodePath.join(root, "skills", "news", "digest", "SKILL.md");
+        await NodeFSP.mkdir(NodePath.dirname(skill), { recursive: true });
+        await NodeFSP.writeFile(skill, "---\nname: digest\ndescription: First\n---\n");
+        const profileSkill = NodePath.join(
+          root,
+          "profiles",
+          "sibling",
+          "skills",
+          "digest",
+          "SKILL.md",
+        );
+        await NodeFSP.mkdir(NodePath.dirname(profileSkill), { recursive: true });
+        await NodeFSP.writeFile(profileSkill, "---\nname: digest\ndescription: Profile\n---\n");
+        const conn = new FakeHermesConnection("default");
+        conn.onMethod("profiles.describe", () => ({
+          name: "default",
+          skills: [{ name: "digest", enabled: false }],
+        }));
+        const pool = {
+          getConnection: async () => conn,
+          closeAll: () => undefined,
+        } as unknown as HermesConnectionPool;
+        using _platform =
+          source === "LOCALAPPDATA"
+            ? vi.spyOn(process, "platform", "get").mockReturnValue("win32")
+            : null;
+        const adapter = new HermesPaAdapter({ pool });
+        const items = async (profile = "default") => {
+          const section = (await adapter.config.get(profile)).sections.find(
+            (item) => item.id === "skills",
+          );
+          return section?.kind === "toggleList" ? section.items : [];
+        };
+        expect(await items()).toEqual([
+          { id: "digest", label: "digest", description: "First", group: "news", enabled: false },
+        ]);
+        await NodeFSP.writeFile(skill, "---\nname: digest\ndescription: Second\n---\n");
+        expect((await items())[0]?.description).toBe("First");
+        expect((await items("sibling"))[0]?.description).toBe("Profile");
+      } finally {
+        vi.unstubAllEnvs();
+        await NodeFSP.rm(home, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("reads and updates reasoning effort without re-triggering model confirmation", async () => {
     const defaultConn = new FakeHermesConnection("default");
@@ -1692,10 +1851,10 @@ describe("HermesPaAdapter prompts", () => {
           method: "clarify",
           params: {
             questions: [
-              { qid: "q0", question: "Env?", choices: ["prod", "staging"] },
+              { qid: "q0", question: "Env?", choices: ["prod", "staging"], multi_select: true },
               { qid: "q1", question: "Speed?", choices: ["fast", "safe"] },
             ],
-            answers: { q0: "prod" },
+            answers: { q0: '["prod"]' },
           },
         },
       ],
@@ -1703,15 +1862,21 @@ describe("HermesPaAdapter prompts", () => {
     const { adapter } = makeAdapter({ feedbot: feedbotConn });
     const feed = collect();
     const release1 = await adapter.subscribeSession("feedbot", "s-1", feed.subscriber, LIVE);
+    // Another viewer locked q0, so this one is asked only q1.
     expect(feed.events[0]).toMatchObject({
       type: "snapshot",
-      openRequests: [expect.objectContaining({ requestId: "srq-batch" })],
+      openRequests: [
+        expect.objectContaining({
+          requestId: "srq-batch",
+          questions: [expect.objectContaining({ id: "q1" })],
+        }),
+      ],
     });
 
-    // Only answer q1: q0 is omitted so Hermes keeps the locked "prod" answer.
+    // An empty multi-select for q0 is omitted too, so Hermes keeps the locked ["prod"].
     await adapter.requests.respond("feedbot", "s-1", {
       requestId: "srq-batch",
-      answers: { q0: "", q1: "fast" },
+      answers: { q0: [], q1: "fast" },
     });
     expect(feedbotConn.serverResponses).toContainEqual({
       requestId: "srq-batch",

@@ -20,6 +20,7 @@ import {
   type PaStreamEvent,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import { fitsPaMessageLimits } from "@t3tools/shared/paCitations";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
@@ -50,6 +51,10 @@ import {
   startPaLiveTurnLocally,
   type PaLiveTurnState,
 } from "./timeline.ts";
+import { buildPaClarifyAnswers, type PaClarifyDrafts } from "./requests.ts";
+import { PA_MESSAGE_TOO_LONG } from "./composer.ts";
+
+import type { PendingUserInputDraftAnswer } from "../state/pendingUserInput.ts";
 
 export type PaClarifyAnswers = Readonly<Record<string, PaClarifyAnswer>>;
 export type PaSecretAnswer =
@@ -193,7 +198,8 @@ export interface PaBotChatState {
   readonly sending: boolean;
   readonly respondingIds: ReadonlySet<string>;
   readonly queueBusyIds: ReadonlySet<string>;
-  readonly clarifyAnswers: Readonly<Record<string, PaClarifyAnswers>>;
+  /** Per open clarify request, the answer being drafted for each question. */
+  readonly clarifyAnswers: Readonly<Record<string, PaClarifyDrafts>>;
   readonly sessionReasoning: Readonly<
     Record<
       string,
@@ -713,6 +719,41 @@ export function createPaBotChat(input: {
         item.sessionId === sessionId ? { ...item, ...patch } : item,
       ),
     }));
+
+  let sessionPage: Promise<void> | null = null;
+  const loadSessionPage = async (cursor: string) => {
+    set((previous) => ({ ...previous, loadingMoreSessions: true }));
+    const authAtStart = authRevision;
+    try {
+      const result = await client.listSessions(botId, { cursor });
+      if (disposed || authRevision !== authAtStart || isReadDeniedNow()) return;
+      set((previous) => ({
+        ...previous,
+        sessions: appendPaSessionPage(previous.sessions, result.sessions),
+        sessionsCursor: result.nextCursor ?? null,
+      }));
+    } catch (error) {
+      if (disposed || authRevision !== authAtStart || isReadDeniedNow()) return;
+      if (isAuthorizationError(error) || paErrorReason(error) === "Forbidden") {
+        runtimeReadDenied = true;
+        clearAuthorizedState(true);
+        return;
+      }
+      showError(
+        state.activeSessionId,
+        formatPaError(error, resolve(msg("Could not load more conversations"))),
+      );
+    }
+    set((previous) => ({ ...previous, loadingMoreSessions: false }));
+  };
+
+  const loadMoreSessions = () => {
+    const cursor = state.sessionsCursor;
+    if (!cursor) return Promise.resolve();
+    if (state.loadingMoreSessions && sessionPage) return sessionPage;
+    sessionPage = loadSessionPage(cursor);
+    return sessionPage;
+  };
 
   const setReasoning = (sessionId: string | null, effort: string) => {
     if (!sessionId) return;
@@ -1379,6 +1420,10 @@ export function createPaBotChat(input: {
     ) {
       return false;
     }
+    if (!fitsPaMessageLimits(text)) {
+      showError(sessionId, resolve(PA_MESSAGE_TOO_LONG));
+      return false;
+    }
     const queued = options?.queued === true;
     const draftRevision = draftEdits.get(sessionId);
     const restoreDraft = rawOverride === undefined || options?.restoreDraft === true;
@@ -1671,32 +1716,19 @@ export function createPaBotChat(input: {
     },
     createSession,
     patchSession,
-    async loadMoreSessions() {
-      const cursor = state.sessionsCursor;
-      if (!cursor || state.loadingMoreSessions) return;
-      set((previous) => ({ ...previous, loadingMoreSessions: true }));
-      const authAtStart = authRevision;
-      try {
-        const result = await client.listSessions(botId, { cursor });
-        if (disposed || authRevision !== authAtStart || isReadDeniedNow()) return;
-        set((previous) => ({
-          ...previous,
-          sessions: appendPaSessionPage(previous.sessions, result.sessions),
-          sessionsCursor: result.nextCursor ?? null,
-        }));
-      } catch (error) {
-        if (disposed || authRevision !== authAtStart || isReadDeniedNow()) return;
-        if (isAuthorizationError(error) || paErrorReason(error) === "Forbidden") {
-          runtimeReadDenied = true;
-          clearAuthorizedState(true);
-          return;
-        }
-        showError(
-          state.activeSessionId,
-          formatPaError(error, resolve(msg("Could not load more conversations"))),
-        );
+    loadMoreSessions,
+    /** A session past the loaded pages: reads more until it is listed or the list ends. */
+    async findSession(sessionId: string): Promise<PaSessionSummary | null> {
+      const visited = new Set<string>();
+      while (true) {
+        if (disposed || !canReadNow()) return null;
+        const found = state.sessions.find((session) => session.sessionId === sessionId);
+        if (found) return found;
+        const cursor = state.sessionsCursor;
+        if (!cursor || visited.has(cursor)) return null;
+        visited.add(cursor);
+        await loadMoreSessions();
       }
-      set((previous) => ({ ...previous, loadingMoreSessions: false }));
     },
     async loadOlderMessages() {
       const sessionId = state.activeSessionId;
@@ -1781,6 +1813,10 @@ export function createPaBotChat(input: {
       const sessionId = state.activeSessionId;
       const text = sessionId ? (getOwn(state.drafts, sessionId) ?? "").trim() : "";
       if (!text || !sessionId || state.sending || !context.canOperate) return;
+      if (!fitsPaMessageLimits(text)) {
+        showError(sessionId, resolve(PA_MESSAGE_TOO_LONG));
+        return;
+      }
       set((previous) => ({ ...previous, sending: true }));
       setDraftFor(sessionId, "");
       showError(sessionId, null);
@@ -1849,7 +1885,7 @@ export function createPaBotChat(input: {
         queueBusyIds: withoutId(previous.queueBusyIds, item.id),
       }));
     },
-    setClarifyAnswer(requestId: string, questionId: string, value: PaClarifyAnswer) {
+    setClarifyAnswer(requestId: string, questionId: string, value: PendingUserInputDraftAnswer) {
       set((previous) => ({
         ...previous,
         clarifyAnswers: {
@@ -1865,7 +1901,11 @@ export function createPaBotChat(input: {
     ) {
       const sessionId = state.activeSessionId;
       if (!context.canOperate || !sessionId || state.respondingIds.has(request.requestId)) return;
-      const answers = answersOverride ?? state.clarifyAnswers[request.requestId];
+      const answers =
+        answersOverride ??
+        (request.kind === "clarify"
+          ? (buildPaClarifyAnswers(request, state.clarifyAnswers[request.requestId]) ?? undefined)
+          : undefined);
       set((previous) => ({
         ...previous,
         respondingIds: withId(previous.respondingIds, request.requestId),

@@ -1,3 +1,8 @@
+import { msg } from "gt-i18n";
+
+/** A draft past the wire limit, or past the engine's once its citations expand into quotes. */
+export const PA_MESSAGE_TOO_LONG = msg("Message is too long to send");
+
 /** What the composer's primary action does with the draft. */
 export type PaComposerSendMode = "send" | "queue" | "blocked";
 

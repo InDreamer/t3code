@@ -5,15 +5,25 @@ import {
   CornerUpRightIcon,
   ListPlusIcon,
   Loader2Icon,
-  MessageCircleQuestionIcon,
   SquareIcon,
-  TerminalIcon,
   XIcon,
 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
 import { cn } from "../../lib/utils";
+import {
+  collapseExpandedComposerCursor,
+  extendReplacementRangeForTrailingSpace,
+  formatAssistantCitationForComposer,
+  replaceTextRange,
+} from "../../composer-logic";
+import {
+  ComposerPromptEditorTiptap,
+  type ComposerPromptEditorHandle,
+} from "../ComposerPromptEditorTiptap";
+import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
+import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { ComposerSurface } from "../chat/ComposerSurface";
 import { DeferredComposerCommandMenuLayer } from "../chat/ComposerCommandMenuLayer";
 import { composerSuggestionOptionId } from "../chat/ComposerCommandMenu";
@@ -27,7 +37,7 @@ import {
 import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "../chat/ComposerSpeechButton";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "../chat/ExpandedImagePreview";
-import { AuthProvidersManageScope } from "@t3tools/contracts";
+import { AuthProvidersManageScope, type AssistantCitation } from "@t3tools/contracts";
 import { useEnvironmentScope } from "../../state/session";
 import {
   clipboardHtmlImageContent,
@@ -35,196 +45,40 @@ import {
 } from "../chat/composerAttachmentFiles";
 import { useTheme } from "../../hooks/useTheme";
 import { usePaAttachments } from "./usePaAttachments";
-import { MessageCopyButton } from "../chat/MessageCopyButton";
 import { Button } from "../ui/button";
-import { CheckboxMark } from "../ui/checkbox";
-import { Input } from "../ui/input";
 import {
   isCompletePaSlashCommand,
   parsePaClientSlashAction,
   rankPaSlashCommands,
 } from "@t3tools/client-runtime/pa/slash";
+import type { PaClarifyDrafts } from "@t3tools/client-runtime/pa/requests";
+import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type {
   EnvironmentId,
   PaAttachment,
   PaBotSummary,
   PaCapabilities,
-  PaClarifyAnswer,
+  PaContextUsage,
   PaPendingRequest,
   PaSlashCommand,
 } from "@t3tools/contracts";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts";
 import { resolvePaComposerSendMode } from "@t3tools/client-runtime/pa/composer";
+import { fitsPaMessageLimits } from "@t3tools/shared/paCitations";
 import { PaModelPicker } from "./PaModelPicker";
+import { PaApprovalRequest, PaClarifyRequest } from "./PaRequestPanel";
+import { PaContextHairline } from "./PaSessionStatus";
 import { PaSlashCommandMenu } from "./PaSlashCommandMenu";
 import { PaSecretRequestForm, type PaSecretAnswer } from "./PaSecretRequestForm";
 import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
 import { SpeechTextField, type TextFieldSpeech } from "../../speech/useTextFieldSpeech";
 
-export type PaClarifyAnswers = Readonly<Record<string, PaClarifyAnswer>>;
-
-/** Safari ends an IME composition before its keydown; keyCode 229 still marks that Enter. */
-function isImeKeyDown(event: React.KeyboardEvent): boolean {
-  return event.nativeEvent.isComposing || event.keyCode === 229;
-}
-
-function PaPendingRequestBanner({
-  req,
-  responding,
-  onRespond,
-}: {
-  readonly req: PaPendingRequest;
-  readonly responding: boolean;
-  readonly onRespond: (decision?: string, answers?: PaClarifyAnswers) => void;
-}) {
-  const gt = useGT();
-  const [clarifyAnswerMap, setAnswers] = useState<PaClarifyAnswers>({});
-  const onClarifyAnswerChange = (questionId: string, value: PaClarifyAnswer) =>
-    setAnswers((previous) => ({ ...previous, [questionId]: value }));
-
-  return (
-    <div className="mb-2 space-y-2.5 rounded-2xl border border-border/80 bg-card/95 p-3.5 shadow-sm backdrop-blur-md">
-      <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-        {req.kind === "approval" ? (
-          <TerminalIcon className="size-4 shrink-0 text-warning" />
-        ) : (
-          <MessageCircleQuestionIcon className="size-4 shrink-0 text-info" />
-        )}
-        <span>
-          {req.title ||
-            (req.kind === "approval"
-              ? gt("Approval required")
-              : gt("The bot needs more information"))}
-        </span>
-      </div>
-
-      {req.detail ? (
-        <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
-          {req.detail}
-        </p>
-      ) : null}
-
-      {req.command ? (
-        <div className="relative rounded-lg border border-border/60 bg-muted/40 px-3 py-2">
-          <div className="flex items-start justify-between gap-2">
-            <pre className="max-h-36 flex-1 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5 text-foreground select-text">
-              {req.command}
-            </pre>
-            <MessageCopyButton text={req.command} label={gt("Copy command")} variant="ghost" />
-          </div>
-        </div>
-      ) : null}
-
-      {req.kind === "approval" ? (
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-          {(req.options ?? []).map((opt, idx) => (
-            <Button
-              key={opt.id}
-              type="button"
-              size="xs"
-              variant={opt.intent === "deny" ? "outline" : idx === 0 ? "default" : "secondary"}
-              disabled={responding}
-              onClick={() => onRespond(opt.id)}
-            >
-              {opt.label}
-            </Button>
-          ))}
-        </div>
-      ) : req.questions && req.questions.length > 0 ? (
-        <div className="space-y-3">
-          {req.questions.map((question) => {
-            const answer = clarifyAnswerMap[question.id];
-            const currentVal = typeof answer === "string" ? answer : "";
-            const selected = Array.isArray(answer) ? answer : [];
-            const isPicked = (opt: string) =>
-              question.multiSelect ? selected.includes(opt) : currentVal === opt;
-            const pick = (opt: string): PaClarifyAnswer =>
-              question.multiSelect
-                ? selected.includes(opt)
-                  ? selected.filter((item) => item !== opt)
-                  : [...selected, opt]
-                : opt;
-
-            return (
-              <div key={question.id} className="space-y-1.5">
-                <div className="text-xs font-medium text-foreground">{question.prompt}</div>
-                {question.options && question.options.length > 0 ? (
-                  <div className="grid gap-1.5 sm:grid-cols-2">
-                    {question.options.map((opt, optIdx) => {
-                      const picked = isPicked(opt);
-                      return (
-                        <button
-                          key={opt}
-                          type="button"
-                          disabled={responding}
-                          aria-pressed={picked}
-                          onClick={() => onClarifyAnswerChange(question.id, pick(opt))}
-                          className={cn(
-                            "flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-colors",
-                            picked
-                              ? "border-primary bg-primary/10 text-foreground"
-                              : "border-border/70 bg-background/60 text-foreground/85 hover:bg-muted/60",
-                          )}
-                        >
-                          {question.multiSelect ? (
-                            <CheckboxMark checked={picked} />
-                          ) : (
-                            <span
-                              className={cn(
-                                "flex size-4.5 shrink-0 items-center justify-center rounded-md border font-mono text-2xs",
-                                picked
-                                  ? "border-primary bg-primary text-primary-foreground"
-                                  : "border-border/80 text-muted-foreground",
-                              )}
-                            >
-                              {optIdx + 1}
-                            </span>
-                          )}
-                          <span className="min-w-0 flex-1 break-words">{opt}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : null}
-                {question.multiSelect ? null : (
-                  <Input
-                    placeholder={gt("Enter your reply…")}
-                    disabled={responding}
-                    value={currentVal}
-                    onChange={(e) => onClarifyAnswerChange(question.id, e.target.value)}
-                    onKeyDown={(e) => {
-                      // With several questions, Enter on one must not submit the others blank.
-                      if (
-                        e.key === "Enter" &&
-                        !isImeKeyDown(e) &&
-                        !responding &&
-                        req.questions?.length === 1
-                      ) {
-                        e.preventDefault();
-                        onRespond(undefined, clarifyAnswerMap);
-                      }
-                    }}
-                  />
-                )}
-              </div>
-            );
-          })}
-          <div className="flex justify-end">
-            <Button
-              type="button"
-              size="xs"
-              disabled={responding}
-              onClick={() => onRespond(undefined, clarifyAnswerMap)}
-            >
-              <T>Submit answer</T>
-            </Button>
-          </div>
-        </div>
-      ) : null}
-    </div>
-  );
-}
+/** Puts a quote of one of the session's replies at the caret, opening its comment editor. */
+export type PaComposerCite = (
+  citation: AssistantCitation,
+  sourceAnchor: AssistantCitationSourceAnchor,
+) => boolean;
 
 type PaComposerProps = {
   readonly environmentId: EnvironmentId | null;
@@ -241,13 +95,16 @@ type PaComposerProps = {
   readonly disabled: boolean;
   readonly slashCommands: ReadonlyArray<PaSlashCommand>;
   readonly openRequests: ReadonlyArray<PaPendingRequest>;
+  readonly contextUsage: PaContextUsage | null;
   readonly respondingIds: ReadonlySet<string>;
   readonly canSelectModel: boolean;
-  readonly onRespondRequest: (
-    req: PaPendingRequest,
-    decision?: string,
-    answers?: PaClarifyAnswers,
+  readonly clarifyDrafts: Readonly<Record<string, PaClarifyDrafts>>;
+  readonly onClarifyDraftChange: (
+    requestId: string,
+    questionId: string,
+    draft: PendingUserInputDraftAnswer,
   ) => void;
+  readonly onRespondRequest: (req: PaPendingRequest, decision?: string) => void;
   /** Resolves `true` once the engine took the answer; typed values never leave the form until then. */
   readonly onRespondSecret: (req: PaPendingRequest, answer: PaSecretAnswer) => Promise<boolean>;
   /** `queued`: the draft waits behind the running turn. */
@@ -272,48 +129,56 @@ type PaComposerProps = {
   readonly modelRefreshVersion?: number | undefined;
   readonly onReasoningChanged?: ((effort: string) => void) | undefined;
   readonly onModelChanged: (model: string, sessionId: string | null) => void;
+  /** Set while mounted: the pane's selection toolbar cites into this draft. */
+  readonly citeRef?: RefObject<PaComposerCite | null> | undefined;
 };
 
 export function PaComposer(props: PaComposerProps) {
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const fieldRef = useRef<HTMLDivElement | null>(null);
+  const [cursor, setCursor] = useState(() =>
+    collapseExpandedComposerCursor(props.draft, props.draft.length, false, true),
+  );
   const { environmentId, sessionId } = props;
   const uploads = usePaAttachments(environmentId, props.capabilities?.attachments);
   const hasUnsentContent =
     props.hasPaneDraft === true || props.draft.trim().length > 0 || uploads.items.length > 0;
+  const view = {
+    ...props,
+    editorRef,
+    fieldRef,
+    cursor,
+    setCursor,
+    uploads,
+    allowVoiceSettingsNavigation: !hasUnsentContent,
+  };
   // The pane keys this composer by environment and session, so this branch never flips in place.
-  if (!environmentId || !sessionId) {
-    return (
-      <PaComposerView
-        {...props}
-        textareaRef={textareaRef}
-        uploads={uploads}
-        allowVoiceSettingsNavigation={!hasUnsentContent}
-        speech={null}
-      />
-    );
-  }
+  if (!environmentId || !sessionId) return <PaComposerView {...view} speech={null} />;
   return (
     <SpeechTextField
       environmentId={environmentId}
       ownerKey={JSON.stringify(["pa", environmentId, props.bot.botId, sessionId])}
       label={props.bot.name}
       text={props.draft}
-      textareaRef={textareaRef}
+      textareaRef={fieldRef}
+      selection={{
+        read: () => {
+          const fallback = props.draft.length;
+          return editorRef.current?.readSelectionRange() ?? { start: fallback, end: fallback };
+        },
+        restore: (text, selection) => {
+          const next = collapseExpandedComposerCursor(text, selection.start, false, true);
+          setCursor(next);
+          window.requestAnimationFrame(() => editorRef.current?.focusAt(next));
+        },
+      }}
       onTextChange={props.onDraftChange}
       disabled={props.disabled || props.sending}
       modelPickerOpen={props.modelPickerOpen}
       // Navigating to Voice settings unmounts the Bots route; only offer it when nothing would be lost.
       offerSetup={!hasUnsentContent}
     >
-      {(speech) => (
-        <PaComposerView
-          {...props}
-          textareaRef={textareaRef}
-          uploads={uploads}
-          allowVoiceSettingsNavigation={!hasUnsentContent}
-          speech={speech}
-        />
-      )}
+      {(speech) => <PaComposerView {...view} speech={speech} />}
     </SpeechTextField>
   );
 }
@@ -331,8 +196,11 @@ function PaComposerView({
   disabled,
   slashCommands,
   openRequests,
+  contextUsage,
   respondingIds,
   canSelectModel,
+  clarifyDrafts,
+  onClarifyDraftChange,
   onRespondRequest,
   onRespondSecret,
   onSend,
@@ -349,12 +217,19 @@ function PaComposerView({
   modelRefreshVersion,
   onReasoningChanged,
   onModelChanged,
-  textareaRef,
+  citeRef,
+  editorRef,
+  fieldRef,
+  cursor,
+  setCursor,
   uploads,
   allowVoiceSettingsNavigation,
   speech,
 }: PaComposerProps & {
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  readonly editorRef: RefObject<ComposerPromptEditorHandle | null>;
+  readonly fieldRef: RefObject<HTMLDivElement | null>;
+  readonly cursor: number;
+  readonly setCursor: (cursor: number) => void;
   readonly uploads: ReturnType<typeof usePaAttachments>;
   readonly allowVoiceSettingsNavigation: boolean;
   /** Null until the composer has an environment and a session to dictate into. */
@@ -382,18 +257,12 @@ function PaComposerView({
   const [menuAnchor, setMenuAnchor] = useState<HTMLDivElement | null>(null);
   const slashListId = useId();
   const keyboardOpen = useSoftwareKeyboardOpen();
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resizes the textarea DOM height to match multiline draft content
+  // The editor reports changes after this render's draft; async callers read the newest one.
+  const draftRef = useRef(draft);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the newest committed draft for editor callbacks and dictation that run after this render
   useLayoutEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    if (draft.length === 0) {
-      el.style.height = "auto";
-      return;
-    }
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
-  }, [draft, textareaRef]);
+    draftRef.current = draft;
+  });
 
   const slashQuery =
     !hasAttachments &&
@@ -473,7 +342,7 @@ function PaComposerView({
       speech?.submitAfterDictation((finalText) => sendAfterDictationRef.current(finalText));
       return;
     }
-    sendText(draft);
+    sendText(draftRef.current);
   };
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !voicePreparing,
@@ -487,6 +356,55 @@ function PaComposerView({
     },
   });
 
+  const replaceDraft = (text: string, expandedCursor: number) => {
+    const next = collapseExpandedComposerCursor(text, expandedCursor, false, true);
+    draftRef.current = text;
+    onDraftChange(text);
+    setCursor(next);
+    return next;
+  };
+
+  const [quoteTooLong, setQuoteTooLong] = useState(false);
+  const notice =
+    error ??
+    uploads.error ??
+    (quoteTooLong
+      ? gt(
+          "This quote would make the message too long to send. Shorten the draft or select less text.",
+        )
+      : null);
+  const cite: PaComposerCite = (citation, sourceAnchor) => {
+    if (disabled || freezesEditor || !editorRef.current) return false;
+    const text = formatAssistantCitationForComposer(citation, citation.comment);
+    const current = draftRef.current;
+    const at = editorRef.current.readSnapshot().expandedCursor;
+    const leadingSpace = at > 0 && !/\s/.test(current[at - 1] ?? "");
+    const rangeEnd = extendReplacementRangeForTrailingSpace(current, at, text);
+    const next = replaceTextRange(current, at, rangeEnd, leadingSpace ? ` ${text}` : text);
+    if (!fitsPaMessageLimits(next.text)) {
+      setQuoteTooLong(true);
+      return false;
+    }
+    setQuoteTooLong(false);
+    editorRef.current.requestCitationComment({
+      previousValue: current,
+      value: next.text,
+      citationStart: at + (leadingSpace ? 1 : 0),
+      sourceAnchor,
+      insertedSpaces: { before: leadingSpace, after: rangeEnd === at },
+    });
+    replaceDraft(next.text, next.cursor);
+    return true;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the pane's selection toolbar this draft's insertion point while mounted
+  useLayoutEffect(() => {
+    if (!citeRef) return;
+    citeRef.current = cite;
+    return () => {
+      if (citeRef.current === cite) citeRef.current = null;
+    };
+  });
+
   const pickCommand = (command: PaSlashCommand) => {
     setSlashIndex(0);
     // Opening the picker has no side effect, so it runs on pick; every other command only completes.
@@ -495,62 +413,59 @@ function PaComposerView({
       canSelectModel &&
       capabilities?.models.supported
     ) {
-      onDraftChange("");
+      replaceDraft("", 0);
       onModelQueryChange("");
       onModelPickerOpenChange(true);
       return;
     }
-    onDraftChange(`${command.name} `);
-    textareaRef.current?.focus();
+    const completion = `${command.name} `;
+    const next = replaceDraft(completion, completion.length);
+    window.requestAnimationFrame(() => editorRef.current?.focusAt(next));
   };
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (isImeKeyDown(event)) return;
+  const handleCommandKey = (key: string, event: KeyboardEvent): boolean => {
+    if (event.isComposing || event.keyCode === 229) return false;
     if (matchingCommands.length > 0) {
-      if (event.key === "Escape") {
-        event.preventDefault();
+      if (key === "Escape") {
         setSlashDismissed(true);
-        return;
+        return true;
       }
-      if (event.key === "ArrowDown") {
-        event.preventDefault();
+      if (key === "ArrowDown") {
         setSlashIndex((clampedSlashIndex + 1) % matchingCommands.length);
-        return;
+        return true;
       }
-      if (event.key === "ArrowUp") {
-        event.preventDefault();
+      if (key === "ArrowUp") {
         setSlashIndex((clampedSlashIndex - 1 + matchingCommands.length) % matchingCommands.length);
-        return;
+        return true;
       }
       const picked = matchingCommands[clampedSlashIndex];
-      if (event.key === "Tab" && picked) {
-        event.preventDefault();
+      if (key === "Tab" && picked) {
         pickCommand(picked);
-        return;
+        return true;
       }
       // Enter on a typed full command runs it; on a partial token it completes the highlighted one.
       if (
-        event.key === "Enter" &&
+        key === "Enter" &&
         !event.shiftKey &&
         picked &&
-        !isCompletePaSlashCommand(draft, slashCommands)
+        !isCompletePaSlashCommand(draftRef.current, slashCommands)
       ) {
-        event.preventDefault();
         pickCommand(picked);
-        return;
+        return true;
       }
     }
-
     // A soft keyboard has no Shift+Enter, so there Return types a newline and the button sends.
-    if (
-      event.key === "Enter" &&
-      !event.shiftKey &&
-      (!keyboardOpen || event.metaKey || event.ctrlKey)
-    ) {
-      event.preventDefault();
+    if (key === "Enter" && !event.shiftKey && (!keyboardOpen || event.metaKey || event.ctrlKey)) {
       if (canSend) send();
+      return true;
     }
+    return false;
   };
+
+  const request = openRequests[0] ?? null;
+  const responding = request ? disabled || respondingIds.has(request.requestId) : false;
+  // iOS overlays the keyboard on the layout viewport, so viewport units ignore it.
+  const requestHeight = keyboardOpen ? "max-h-[min(16rem,32svh)]" : "max-h-[min(26rem,55dvh)]";
 
   return (
     <div
@@ -558,56 +473,63 @@ function PaComposerView({
       className="pointer-events-auto relative mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
     >
       {statusSlot}
-      {openRequests.length > 0 ? (
-        <div
-          className={cn(
-            "mb-2 min-w-0 overflow-y-auto overscroll-contain [&>*:last-child]:mb-0",
-            // iOS overlays the keyboard on the layout viewport, so viewport units ignore it.
-            keyboardOpen ? "max-h-[min(14rem,28svh)]" : "max-h-[min(22rem,50dvh)]",
-          )}
-        >
-          {openRequests.map((req) =>
-            req.kind === "secret" ? (
-              disabled || !canManageProviders ? (
-                <p
-                  key={req.requestId}
-                  className="mb-2 rounded-xl bg-card p-3 text-sm"
-                  role="status"
-                >
-                  <T>
-                    You need permission to operate this chat and manage providers to answer this
-                    credential request.
-                  </T>
-                </p>
-              ) : (
-                <PaSecretRequestForm
-                  key={req.requestId}
-                  req={req}
-                  responding={disabled || respondingIds.has(req.requestId)}
-                  onAnswer={(answer) => onRespondSecret(req, answer)}
-                />
-              )
+      {request ? (
+        <div className="mb-2 flex min-w-0 flex-col">
+          {request.kind === "secret" ? (
+            disabled || !canManageProviders ? (
+              <p className="rounded-xl bg-card p-3 text-sm" role="status">
+                <T>
+                  You need permission to operate this chat and manage providers to answer this
+                  credential request.
+                </T>
+              </p>
             ) : (
-              <PaPendingRequestBanner
-                key={req.requestId}
-                req={req}
-                responding={disabled || respondingIds.has(req.requestId)}
-                onRespond={(decision, answers) => onRespondRequest(req, decision, answers)}
+              <PaSecretRequestForm
+                key={request.requestId}
+                req={request}
+                className={requestHeight}
+                responding={responding}
+                onAnswer={(answer) => onRespondSecret(request, answer)}
               />
-            ),
+            )
+          ) : request.kind === "clarify" ? (
+            <PaClarifyRequest
+              key={request.requestId}
+              req={request}
+              className={requestHeight}
+              responding={responding}
+              drafts={clarifyDrafts[request.requestId] ?? {}}
+              canInterrupt={running && canInterrupt && !disabled}
+              onDraftChange={(questionId, value) =>
+                onClarifyDraftChange(request.requestId, questionId, value)
+              }
+              onSubmit={() => onRespondRequest(request)}
+              onInterrupt={onInterrupt}
+            />
+          ) : (
+            <PaApprovalRequest
+              key={request.requestId}
+              req={request}
+              className={requestHeight}
+              responding={responding}
+              onRespond={(decision) => onRespondRequest(request, decision)}
+            />
           )}
+          {openRequests.length > 1 ? (
+            <p className="px-3 pt-1 text-2xs text-muted-foreground">
+              {gt("{count} more requests waiting", { count: openRequests.length - 1 })}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
-      {error || uploads.error ? (
+      {notice ? (
         <div
           role="alert"
           className="mb-2 flex min-w-0 items-start gap-2 rounded-xl border border-destructive/30 bg-card/95 px-3 py-2.5 text-xs text-destructive shadow-sm backdrop-blur-md"
         >
           <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0 flex-1 break-words leading-relaxed">
-            {error ?? uploads.error}
-          </span>
+          <span className="min-w-0 flex-1 break-words leading-relaxed">{notice}</span>
           <Button
             type="button"
             size="icon-xs"
@@ -615,6 +537,7 @@ function PaComposerView({
             aria-label={gt("Dismiss error")}
             onClick={() => {
               uploads.dismissError();
+              setQuoteTooLong(false);
               onDismissError();
             }}
           >
@@ -646,6 +569,7 @@ function PaComposerView({
         <ComposerSurface.Shell>
           <ComposerSurface.Host>
             <ComposerSurface.Main ref={setMenuAnchor}>
+              <PaContextHairline usage={contextUsage} />
               <DeferredComposerCommandMenuLayer open={showSlashMenu} anchor={menuAnchor}>
                 <PaSlashCommandMenu
                   listId={slashListId}
@@ -698,54 +622,79 @@ function PaComposerView({
                     ) : null}
                   </div>
                 ) : null}
-                <textarea
-                  ref={textareaRef}
-                  rows={1}
-                  role={showSlashMenu ? "combobox" : undefined}
-                  aria-controls={showSlashMenu ? slashListId : undefined}
-                  aria-expanded={showSlashMenu ? true : undefined}
-                  aria-activedescendant={
-                    showSlashMenu
-                      ? composerSuggestionOptionId(
-                          slashListId,
-                          matchingCommands[clampedSlashIndex]!.name,
-                        )
-                      : undefined
-                  }
-                  value={draft}
-                  readOnly={(sending && hasAttachments) || freezesEditor}
-                  onPaste={(event) => {
-                    if (!canAttach) return;
-                    const files = Array.from(event.clipboardData.files);
-                    if (!files.length) return;
-                    const plainText = event.clipboardData.getData("text/plain");
-                    if (
-                      !shouldHandleComposerAttachmentPaste({
-                        files,
-                        plainText,
-                        htmlIsOnlyImage:
-                          clipboardHtmlImageContent(event.clipboardData.getData("text/html")) ===
-                          "only-image",
-                      })
-                    )
-                      return;
-                    event.preventDefault();
-                    void uploads.add(files);
-                  }}
-                  onChange={(e) => {
-                    onDraftChange(e.target.value);
-                    setSlashIndex(0);
-                    setSlashDismissed(false);
-                  }}
-                  onKeyDown={handleKeyDown}
-                  placeholder={
-                    availableCommands.length > 0
-                      ? gt("Message {name}, or type / for commands…", { name: bot.name })
-                      : gt("Message {name}", { name: bot.name })
-                  }
-                  // iOS zooms into any field under 16px on focus, and Appearance can shrink 1rem below it.
-                  className="block max-h-44 min-h-6 w-full min-w-0 resize-none bg-transparent text-sm leading-6 text-foreground outline-none placeholder:text-muted-foreground/80 pointer-coarse:text-(length:--font-size-prompt-touch)"
-                />
+                <div ref={fieldRef} className="min-w-0">
+                  <ComposerPromptEditorTiptap
+                    draftKey={JSON.stringify(["pa", environmentId, bot.botId, sessionId])}
+                    value={draft}
+                    cursor={cursor}
+                    citationsOnly
+                    validateCitationDraft={(value) => {
+                      const fits = fitsPaMessageLimits(value);
+                      setQuoteTooLong(!fits);
+                      return fits;
+                    }}
+                    contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
+                    skills={NO_SKILLS}
+                    disabled={disabled || (sending && hasAttachments) || freezesEditor}
+                    ariaLabel={gt("Message {name}", { name: bot.name })}
+                    placeholder={
+                      availableCommands.length > 0
+                        ? gt("Message {name}, or type / for commands…", { name: bot.name })
+                        : gt("Message {name}", { name: bot.name })
+                    }
+                    suggestionListId={showSlashMenu ? slashListId : undefined}
+                    activeSuggestionId={
+                      showSlashMenu
+                        ? composerSuggestionOptionId(
+                            slashListId,
+                            matchingCommands[clampedSlashIndex]!.name,
+                          )
+                        : undefined
+                    }
+                    editorRef={editorRef}
+                    className="max-h-44 min-h-6 leading-6"
+                    onChange={(
+                      value,
+                      nextCursor,
+                      _expanded,
+                      _adjacent,
+                      _contextIds,
+                      textChanged,
+                    ) => {
+                      setCursor(nextCursor);
+                      if (!textChanged) return;
+                      setQuoteTooLong(false);
+                      draftRef.current = value;
+                      onDraftChange(value);
+                      setSlashIndex(0);
+                      setSlashDismissed(false);
+                    }}
+                    onCommandKeyDown={handleCommandKey}
+                    onCitationSubmitAndSend={() => {
+                      if (!canSend) return false;
+                      send();
+                      return true;
+                    }}
+                    onPaste={(event) => {
+                      if (!canAttach) return;
+                      const files = Array.from(event.clipboardData.files);
+                      if (!files.length) return;
+                      const plainText = event.clipboardData.getData("text/plain");
+                      if (
+                        !shouldHandleComposerAttachmentPaste({
+                          files,
+                          plainText,
+                          htmlIsOnlyImage:
+                            clipboardHtmlImageContent(event.clipboardData.getData("text/html")) ===
+                            "only-image",
+                        })
+                      )
+                        return;
+                      event.preventDefault();
+                      void uploads.add(files);
+                    }}
+                  />
+                </div>
               </div>
 
               {speech?.preview ? (
@@ -771,7 +720,7 @@ function PaComposerView({
                       <ComposerAttachInput
                         ref={picker}
                         addComposerAttachments={uploads.add}
-                        focusComposer={() => textareaRef.current?.focus()}
+                        focusComposer={() => editorRef.current?.focus()}
                       />
                       <ComposerAttachButton onOpenPicker={() => picker.current?.click()} />
                     </>
@@ -903,3 +852,5 @@ function PaComposerView({
     </div>
   );
 }
+
+const NO_SKILLS: ReadonlyArray<never> = [];

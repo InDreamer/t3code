@@ -7,6 +7,8 @@ import {
   formatPaModelLabel,
   paProviderIconKey,
   resolvePaModelSelection,
+  resolvePaProviderGroups,
+  togglePaProviderGroup,
 } from "./models.ts";
 
 const LEVELS = [
@@ -337,5 +339,75 @@ describe("createPaModelCatalogCache", () => {
     first.resolve(CATALOG);
     await Promise.all([preload, onOpen]);
     expect(cache.read(KEY).catalog).toBe(CATALOG);
+  });
+});
+
+describe("resolvePaProviderGroups", () => {
+  const providers: PaModelCatalog["providers"] = [
+    { id: "a", label: "A", tier: "primary", isCurrent: false, models: [{ id: "a-1" }] },
+    { id: "b", label: "B", tier: "primary", isCurrent: true, models: [{ id: "b-1" }] },
+    { id: "c", label: "C", tier: "detected", isCurrent: false, models: [{ id: "c-1" }] },
+    { id: "empty", label: "Empty", tier: "primary", isCurrent: false, models: [] },
+  ];
+  const view = (
+    query: string,
+    currentProvider: string | null,
+    overrides: ReadonlyMap<string, boolean> = new Map(),
+  ) =>
+    resolvePaProviderGroups(providers, { query, currentProvider, overrides }).map((group) => [
+      group.provider.id,
+      group.collapsible,
+      group.expanded,
+    ]);
+
+  it("folds every provider and opens only the active one", () => {
+    expect(view("", "a")).toEqual([
+      ["a", true, true],
+      ["b", true, false],
+      ["c", true, false],
+    ]);
+    expect(view("", null)).toEqual([
+      ["a", true, false],
+      ["b", true, true],
+      ["c", true, false],
+    ]);
+    expect(
+      view(
+        "",
+        "a",
+        new Map([
+          ["a", false],
+          ["c", true],
+        ]),
+      ),
+    ).toEqual([
+      ["a", true, false],
+      ["b", true, false],
+      ["c", true, true],
+    ]);
+  });
+
+  it("opens every match while searching", () => {
+    expect(view("c-1", "a", new Map([["c", false]]))).toEqual([["c", false, true]]);
+  });
+
+  it("keeps a provider the user opened open after picking one of its models", () => {
+    const opened = togglePaProviderGroup(new Map(), "b", false);
+    expect(view("", "a", opened)).toEqual([
+      ["a", true, true],
+      ["b", true, true],
+      ["c", true, false],
+    ]);
+    expect(view("", "b", opened)).toEqual([
+      ["a", true, false],
+      ["b", true, true],
+      ["c", true, false],
+    ]);
+  });
+
+  it("records the opposite of the shown state", () => {
+    const closed = togglePaProviderGroup(new Map(), "a", true);
+    expect([...closed]).toEqual([["a", false]]);
+    expect([...togglePaProviderGroup(closed, "a", false)]).toEqual([["a", true]]);
   });
 });

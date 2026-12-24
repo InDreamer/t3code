@@ -6,7 +6,7 @@ import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { AssistantCitation, EnvironmentId } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
@@ -57,6 +57,10 @@ export type ComposerEditorProps = NativeComposerEditorProps & {
   readonly onOpenAttachment?: (attachment: ComposerDocumentAttachment) => void;
   readonly chipsInert?: boolean;
   readonly onInertChipPress?: () => void;
+  /** Where a quote chip's "Go to message" leads when its source is not a Code thread. */
+  readonly onGoToCitation?: ((citation: AssistantCitation) => void) | undefined;
+  /** Whether a draft with an edited quote can still be sent; PA bounds the expanded quotes. */
+  readonly draftWithinLimit?: ((text: string) => boolean) | undefined;
 };
 
 export function ComposerEditor({
@@ -67,6 +71,8 @@ export function ComposerEditor({
   onOpenAttachment,
   chipsInert,
   onInertChipPress,
+  onGoToCitation,
+  draftWithinLimit = assistantCitationDraftWithinLimit,
   ...props
 }: ComposerEditorProps) {
   const gt = useGT();
@@ -221,7 +227,7 @@ export function ComposerEditor({
           );
           const text =
             props.value.slice(0, selected.start) + next + props.value.slice(selected.end);
-          if (!assistantCitationDraftWithinLimit(text)) {
+          if (!draftWithinLimit(text)) {
             Dialog.alert(
               gt("Could not update quote"),
               gt(
@@ -292,11 +298,12 @@ export function ComposerEditor({
           citation={selectedCitation}
           onClose={() => setSelected(null)}
           onRemove={removeSelected}
+          onGoToMessage={onGoToCitation}
           onCommentChange={commentSelectedCitation}
           canChangeComment={
             selected && commentSelectedCitation
               ? (comment) =>
-                  assistantCitationDraftWithinLimit(
+                  draftWithinLimit(
                     props.value.slice(0, selected.start) +
                       serializeAssistantCitation(
                         withAssistantCitationComment(selectedCitation, comment),

@@ -18,6 +18,7 @@ import type {
   PaTodoState,
   PaToolCategory,
 } from "@t3tools/contracts";
+import { parse as parseYaml } from "yaml";
 
 import type { PaAdapterSession, PaAgentRow, PaCommandScope } from "../../types.ts";
 
@@ -396,6 +397,17 @@ function transcriptRowId(
   return occurrence === 0 ? base : `${base}-${occurrence}`;
 }
 
+/**
+ * `prompt_builder.py::format_steer_marker` wraps a steer for the model; `session_history.py` shows
+ * the user's own words, and so does this when a transcript still carries the wrapper.
+ */
+export const HERMES_STEER_MARKER =
+  /^(\s*\[OUT-OF-BAND USER MESSAGE[^\]\n]*\]\n)([\s\S]*?)(\n\[\/OUT-OF-BAND USER MESSAGE\]\s*)$/;
+
+function unwrapHermesSteer(text: string): string {
+  return HERMES_STEER_MARKER.exec(text)?.[2]?.trim() || text;
+}
+
 export function normalizeTranscriptRows(
   rows: ReadonlyArray<HermesTranscriptRow>,
   cursor = "",
@@ -419,7 +431,9 @@ export function normalizeTranscriptRows(
     const text =
       role === "assistant" && typeof row.display_content === "string"
         ? row.display_content
-        : extractTranscriptText(row);
+        : role === "user" && row.display_kind === "steer"
+          ? unwrapHermesSteer(extractTranscriptText(row))
+          : extractTranscriptText(row);
     const reasoning =
       role === "assistant" && typeof row.display_reasoning === "string"
         ? nonEmptyString(row.display_reasoning)
@@ -487,6 +501,7 @@ export function normalizeTranscriptRows(
       role,
       text: media?.text ?? text,
       ...(submissionId ? { submissionId } : {}),
+      ...(role === "user" && row.display_kind === "steer" ? { steer: true } : {}),
       ...(media?.attachments.length ? { attachments: media.attachments } : {}),
       ...(pendingReasoning ? { reasoning: pendingReasoning } : {}),
       ...(toolCallId ? { toolCallId } : {}),
@@ -914,9 +929,11 @@ export function normalizePendingRequest(
         ...(q.multi_select === true && options.length > 0 ? { multiSelect: true } : {}),
       };
     });
+  // Hermes retains answers locked by another viewer and merges only the remaining answers.
+  const pending = questions.filter((q) => !Object.hasOwn(routing.lockedAnswers ?? {}, q.id));
   const detail =
     nonEmptyString(params?.question) ??
-    questions[0]?.prompt ??
+    pending[0]?.prompt ??
     "The agent needs your input to continue.";
   return {
     ...routing,
@@ -927,7 +944,7 @@ export function normalizePendingRequest(
       title: "Clarification requested",
       detail,
       // A free-form prompt still answers as one question, so every client renders one shape.
-      questions: questions.length > 0 ? questions : [{ id: "q0", prompt: detail }],
+      questions: questions.length > 0 ? pending : [{ id: "q0", prompt: detail }],
     },
   };
 }
@@ -1206,9 +1223,73 @@ export const HERMES_SECTION = {
   mcpServers: "mcpServers",
 } as const;
 
+const SKILL_FRONTMATTER = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const SKILL_DESCRIPTION_MAX_CHARS = 600;
+
+function cleanProse(text: string): string | undefined {
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) return undefined;
+  return flat.length > SKILL_DESCRIPTION_MAX_CHARS
+    ? `${flat.slice(0, SKILL_DESCRIPTION_MAX_CHARS - 1).trimEnd()}…`
+    : flat;
+}
+
+/** A `SKILL.md`'s `name` and `description`, its multi-line scalars folded into one line of prose. */
+export function parseHermesSkillFrontmatter(
+  markdown: string,
+): { readonly name?: string; readonly description?: string } | null {
+  const match = SKILL_FRONTMATTER.exec(markdown);
+  if (!match) return null;
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(match[1] ?? "");
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  const name = typeof record.name === "string" ? record.name.trim() : "";
+  const description =
+    typeof record.description === "string" ? cleanProse(record.description) : undefined;
+  return { ...(name ? { name } : {}), ...(description ? { description } : {}) };
+}
+
+/**
+ * `commands.catalog`'s skill descriptions, keyed by bare skill name. `skills` holds only usage and
+ * origin; each description rides in a `pairs` row, where Hermes's `"Skill"` stands in for none.
+ */
+export function hermesCatalogSkillDescriptions(raw: unknown): Map<string, string> {
+  const descriptions = new Map<string, string>();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return descriptions;
+  const catalog = raw as { skills?: unknown; pairs?: unknown; categories?: unknown };
+  const skills = catalog.skills;
+  if (!skills || typeof skills !== "object" || Array.isArray(skills)) return descriptions;
+  const pairs = [
+    ...(Array.isArray(catalog.pairs) ? catalog.pairs : []),
+    ...(Array.isArray(catalog.categories) ? catalog.categories : []).flatMap((category: unknown) =>
+      Array.isArray((category as { pairs?: unknown } | null)?.pairs)
+        ? (category as { pairs: unknown[] }).pairs
+        : [],
+    ),
+  ];
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || typeof pair[0] !== "string" || typeof pair[1] !== "string")
+      continue;
+    if (!Object.hasOwn(skills, pair[0]) || pair[1].trim() === "Skill") continue;
+    const description = cleanProse(pair[1]);
+    const name = pair[0].replace(/^\//, "").trim();
+    if (name && description && !descriptions.has(name)) descriptions.set(name, description);
+  }
+  return descriptions;
+}
+
 export function normalizeProfileConfig(
   description: HermesProfileDescription,
   skillCategories: Readonly<Record<string, ReadonlyArray<string>>>,
+  /** By skill name; covers disabled skills, which the engine's own catalogs omit. */
+  skillDescriptions: ReadonlyMap<string, string> = new Map(),
+  /** Each skill's category folder on disk, for skills `skills.manage` leaves out. */
+  skillFolders: ReadonlyMap<string, string> = new Map(),
 ): PaBotConfig {
   const categoryBySkill = new Map<string, string>();
   for (const [category, names] of Object.entries(skillCategories)) {
@@ -1248,10 +1329,12 @@ export function normalizeProfileConfig(
       id: HERMES_SECTION.skills,
       label: "Skills",
       items: skillItems.map((item) => {
-        const group = categoryBySkill.get(item.name);
+        const group = categoryBySkill.get(item.name) ?? skillFolders.get(item.name);
+        const skillDescription = skillDescriptions.get(item.name);
         return {
           id: item.name,
           label: item.name,
+          ...(skillDescription ? { description: skillDescription } : {}),
           ...(group ? { group } : {}),
           enabled: item.enabled,
         };

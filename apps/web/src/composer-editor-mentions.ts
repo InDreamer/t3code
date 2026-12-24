@@ -210,6 +210,17 @@ export function selectionTouchesMentionBoundary(
   });
 }
 
-export function splitPromptIntoComposerSegments(prompt: string): ComposerPromptSegment[] {
-  return splitPromptTextIntoComposerSegments(prompt);
+/** `citationsOnly` keeps every token but a citation as text, for composers that send no Code context. */
+export function splitPromptIntoComposerSegments(
+  prompt: string,
+  citationsOnly = false,
+): ComposerPromptSegment[] {
+  const segments = splitPromptTextIntoComposerSegments(prompt);
+  if (!citationsOnly) return segments;
+  const kept: ComposerPromptSegment[] = [];
+  for (const segment of segments) {
+    if (segment.type === "citation") kept.push(segment);
+    else pushTextSegment(kept, segment.type === "text" ? segment.text : segment.source);
+  }
+  return kept;
 }

@@ -22,6 +22,10 @@ import * as NodeModule from "node:module";
 import { makePaService } from "./PaService.ts";
 import { PaStore } from "./PaStore.ts";
 import { PaAttachmentStore } from "./PaAttachmentStore.ts";
+import { PaCitationStore } from "./PaCitationStore.ts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { expandPaCitationsForEngine, paCitationThreadId } from "@t3tools/shared/paCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import {
   createPendingAttachmentId,
   resolveAttachmentPathById,
@@ -1586,4 +1590,203 @@ describe("PaService", () => {
     expect(store.find("bot", "alias", "in-1")).toBeUndefined();
     expect(store.find("bot", "canon", "in-1")).toBeDefined();
   });
+  it.effect(
+    "sends the engine plain quotes and restores the cited message on every transcript read",
+    () =>
+      Effect.gen(function* () {
+        const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pa-citations-"));
+        tempDirs.push(dir);
+        const stored: PaMessage[] = [];
+        const { engine, sent } = makeEngine({
+          getMessages: async () => ({ messages: stored, nextCursor: null, reset: false }),
+        });
+        const make = () =>
+          makePaService({
+            store: new PaStore(dir),
+            citationStore: new PaCitationStore(dir),
+            instances: [engine],
+          });
+        const service = make();
+        const quote = serializeAssistantCitation({
+          version: 1,
+          environmentId: EnvironmentId.make("env"),
+          threadId: ThreadId.make(paCitationThreadId("fake:main", "s1")),
+          messageId: MessageId.make("row-1"),
+          text: "Use the cache",
+          start: 0,
+          end: 13,
+          prefix: "",
+          suffix: "",
+          comment: "Which one?",
+        });
+        const text = `Explain ${quote}`;
+        yield* service.sendMessage({ botId: "fake:main", sessionId: "s1", text, inputId: "in-1" });
+        expect(sent[0]).toBe(
+          "Explain\n\nQuoting your earlier reply:\n> Use the cache\nMy note on this quote: Which one?",
+        );
+        const userRow = (patch: Partial<PaMessage>): PaMessage => ({
+          id: "row-2",
+          role: "user",
+          text: sent[0]!,
+          timestamp: 1,
+          rowKind: "message",
+          ...patch,
+        });
+        stored.push(userRow({}), userRow({ id: "row-3", text: "unrelated" }));
+        const page = yield* make().getMessages({ botId: "fake:main", sessionId: "s1" });
+        expect(page.messages.map((message) => message.text)).toEqual([text, "unrelated"]);
+        stored.splice(0, 2, userRow({ text: "edited by engine", submissionId: "sub-1" }));
+        expect(
+          (yield* service.getMessages({ botId: "fake:main", sessionId: "s1" })).messages[0]?.text,
+        ).toBe(text);
+        yield* service.sendMessage({ botId: "fake:main", sessionId: "s1", text: "plain" });
+        expect(sent.at(-1)).toBe("plain");
+        const command = `/run ${quote}`;
+        yield* service.sendMessage({
+          botId: "fake:main",
+          sessionId: "s1",
+          text: command,
+          inputId: "in-2",
+        });
+        stored.splice(0, 1, userRow({ text: sent.at(-1)! }));
+        expect(
+          (yield* service.getMessages({ botId: "fake:main", sessionId: "s1" })).messages[0]?.text,
+        ).toBe(sent.at(-1));
+        expect(
+          yield* Effect.flip(
+            service.sendMessage({
+              botId: "fake:main",
+              sessionId: "s1",
+              text: `${"x".repeat(64_000)}${quote}`,
+            }),
+          ),
+        ).toMatchObject({ reason: "Invalid" });
+      }),
+  );
+  it.effect("restores a steered citation and forgets cancelled or refused ones", () =>
+    Effect.gen(function* () {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pa-citation-steer-"));
+      tempDirs.push(dir);
+      const stored: PaMessage[] = [];
+      const steered: string[] = [];
+      const sent: string[] = [];
+      const { engine } = makeEngine({
+        sendMessage: async (_profile, sessionId, text) => {
+          if (text.startsWith("Rejected"))
+            throw new PaError({ reason: "Forbidden", message: "Rejected" });
+          sent.push(text);
+          return {
+            kind: "turn",
+            sessionId,
+            admissionId: "admission-1",
+            submissionId: "submission-1",
+          };
+        },
+        capabilities: {
+          ...CORE_ONLY,
+          execution: { ...CORE_ONLY.execution, steer: true, queue: true },
+        },
+        getMessages: async () => ({ messages: stored, nextCursor: null, reset: false }),
+        steerSession: async (_ref, _sessionId, text) => {
+          steered.push(text);
+          return { status: "delivered" };
+        },
+        manageQueuedItem: async (_ref, _session, { itemId }) =>
+          itemId === "admission-1" ? { cancelledInputId: "in-q" } : undefined,
+      });
+      const service = makePaService({
+        store: new PaStore(dir),
+        citationStore: new PaCitationStore(dir),
+        instances: [engine],
+      });
+      const quote = serializeAssistantCitation({
+        version: 1,
+        environmentId: EnvironmentId.make("env"),
+        threadId: ThreadId.make(paCitationThreadId("fake:main", "s1")),
+        messageId: MessageId.make("row-1"),
+        text: "Use the cache",
+        start: 0,
+        end: 13,
+        prefix: "",
+        suffix: "",
+      });
+      const userRow = (id: string, text: string): PaMessage => ({
+        id,
+        role: "user",
+        text,
+        timestamp: 1,
+        rowKind: "message",
+      });
+      const read = () =>
+        service
+          .getMessages({ botId: "fake:main", sessionId: "s1" })
+          .pipe(Effect.map((page) => page.messages.map((message) => message.text)));
+
+      yield* service.steerSession({ botId: "fake:main", sessionId: "s1", text: `Steer ${quote}` });
+      stored.push({ ...userRow("row-2", steered[0]!), steer: true });
+      expect(yield* read()).toEqual([`Steer ${quote}`]);
+
+      yield* service.sendMessage({
+        botId: "fake:main",
+        sessionId: "s1",
+        text: `Later ${quote}`,
+        inputId: "in-q",
+        queued: true,
+      });
+      yield* Effect.flip(
+        service.sendMessage({
+          botId: "fake:main",
+          sessionId: "s1",
+          text: `Rejected replay ${quote}`,
+          inputId: "in-q",
+        }),
+      );
+      stored.push({ ...userRow("replayed", sent.at(-1)!), submissionId: "submission-1" });
+      yield* service.manageQueuedItem({
+        botId: "fake:main",
+        sessionId: "s1",
+        itemId: "in-q",
+        action: "cancel",
+      });
+      expect((yield* read()).at(-1)).toBe(`Later ${quote}`);
+      stored.pop();
+      yield* service.manageQueuedItem({
+        botId: "fake:main",
+        sessionId: "s1",
+        itemId: "admission-1",
+        action: "cancel",
+      });
+      stored.push(userRow("row-3", sent.at(-1)!));
+
+      const refused = `Files ${quote}`;
+      yield* Effect.flip(
+        service.sendMessage({
+          botId: "fake:main",
+          sessionId: "s1",
+          text: refused,
+          inputId: "in-a",
+          attachments: [
+            { type: "file", id: "a", name: "a.txt", mimeType: "text/plain", sizeBytes: 1 },
+          ],
+        }),
+      );
+      yield* Effect.flip(
+        service.sendMessage({
+          botId: "fake:main",
+          sessionId: "s1",
+          text: `Rejected ${quote}`,
+          inputId: "in-r",
+        }),
+      );
+      const rejected = expandPaCitationsForEngine(`Rejected ${quote}`);
+      stored.push(userRow("row-r", rejected));
+      stored.push(userRow("row-4", expandPaCitationsForEngine(refused)));
+      expect(yield* read()).toEqual([
+        `Steer ${quote}`,
+        sent.at(-1),
+        rejected,
+        expandPaCitationsForEngine(refused),
+      ]);
+    }),
+  );
 });

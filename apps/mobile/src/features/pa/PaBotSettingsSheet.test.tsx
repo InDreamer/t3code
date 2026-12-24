@@ -9,6 +9,7 @@ const ui = vi.hoisted(() => ({
   list: vi.fn<PaClient["listBots"]>(),
   schedules: vi.fn<PaClient["listSchedules"]>(),
   save: vi.fn<PaClient["updateBotMeta"]>(),
+  config: vi.fn<PaClient["getBotConfig"]>(),
   navigate: vi.fn(),
   dispatch: vi.fn(),
   back: vi.fn(),
@@ -26,14 +27,55 @@ vi.mock("@react-navigation/native", () => ({
 }));
 vi.mock("react-native", () => ({
   View: ui.Children,
-  Pressable: ui.Children,
+  Pressable: ({
+    children,
+    onPress,
+    accessibilityLabel,
+    accessibilityState,
+  }: {
+    children?: ReactNode;
+    onPress?: () => void;
+    accessibilityLabel?: string;
+    accessibilityState?: { expanded?: boolean };
+  }) =>
+    onPress ? (
+      <button
+        aria-label={accessibilityLabel}
+        aria-expanded={accessibilityState?.expanded}
+        onClick={onPress}
+      >
+        {children}
+      </button>
+    ) : (
+      children
+    ),
   Keyboard: { dismiss: () => {} },
+}));
+vi.mock("./PaModelSheet", () => ({ PaModelSettingsTab: () => <p>Model picker</p> }));
+vi.mock("../../components/ui/ThemedSwitch", () => ({
+  ThemedSwitch: (props: {
+    accessibilityLabel: string;
+    value: boolean;
+    onValueChange: (value: boolean) => void;
+  }) => (
+    <input
+      type="checkbox"
+      aria-label={props.accessibilityLabel}
+      checked={props.value}
+      onChange={(event) => props.onValueChange(event.currentTarget.checked)}
+    />
+  ),
 }));
 vi.mock("../../state/workspace", () => ({ workspaceConnections: {} }));
 vi.mock("./usePaBotChat", () => ({ bumpPaBotSettingsIfActive: vi.fn() }));
 vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
 vi.mock("./paApi", () => ({
-  paClient: () => ({ listBots: ui.list, listSchedules: ui.schedules, updateBotMeta: ui.save }),
+  paClient: () => ({
+    listBots: ui.list,
+    listSchedules: ui.schedules,
+    updateBotMeta: ui.save,
+    getBotConfig: ui.config,
+  }),
   paCache: undefined,
   paErrorMessage: (err: Error) => err.message,
   paUpdateMetaPermissionAtom: vi.fn(),
@@ -67,7 +109,9 @@ vi.mock("../../components/ui/SegmentedControl", () => ({
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: ui.Children }));
 vi.mock("../../components/ui/AppText", () => ({
-  AppText: ui.Children,
+  AppText: ({ children, numberOfLines }: { children?: ReactNode; numberOfLines?: number }) => (
+    <span data-lines={numberOfLines}>{children}</span>
+  ),
   AppTextInput: ({
     value,
     onChangeText,
@@ -126,7 +170,7 @@ const bot = {
   primarySessionId: null,
 };
 
-it("keeps the edited profile through an offline poll and failed save, then restores its save button after model selection", async () => {
+it("keeps the edited profile through an offline poll and failed save and a visit to the Model tab", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const env = "settings-env";
   ui.schedules.mockResolvedValue([]);
@@ -170,12 +214,10 @@ it("keeps the edited profile through an offline poll and failed save, then resto
   await act(async () => button("Model").click());
   expect(ui.dispatch).toHaveBeenLastCalledWith({ tab: "model" });
   await show("model");
-  await act(async () => button("Change model").click());
-  expect(ui.navigate).toHaveBeenCalledWith("PaModel", {
-    ...params,
-    fromSettings: "keepDrafts",
-    draftTab: "profile",
-  });
+  // The picker applies each pick itself, so the tab has nothing to save.
+  expect(container.textContent).toContain("Model picker");
+  expect(button("Save & Close")).toBeUndefined();
+  expect(ui.navigate).not.toHaveBeenCalled();
   await show("profile");
   expect(container.querySelector("input")?.value).toBe("Unsaved");
   await act(async () => button("Save & Close").click());
@@ -183,7 +225,7 @@ it("keeps the edited profile through an offline poll and failed save, then resto
   expect(ui.back).toHaveBeenCalledOnce();
 });
 
-it("restores a scheduled task draft after navigating to the model picker", async () => {
+it("keeps a scheduled task draft across a visit to the Model tab", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const environmentId = "schedule-env";
   ui.list.mockResolvedValue({ bots: [bot], instances: [instance] });
@@ -212,16 +254,7 @@ it("restores a scheduled task draft after navigating to the model picker", async
     }
   });
   await show("model");
-  await act(async () =>
-    [...container.querySelectorAll("button")]
-      .find((item) => item.textContent === "Change model")!
-      .click(),
-  );
-  expect(ui.navigate).toHaveBeenLastCalledWith("PaModel", {
-    ...params,
-    fromSettings: "keepDrafts",
-    draftTab: "schedules",
-  });
+  expect(container.textContent).toContain("Model picker");
   await show("schedules");
   expect([...container.querySelectorAll("input")].map((input) => input.value)).toEqual([
     "Morning briefing",
@@ -229,4 +262,74 @@ it("restores a scheduled task draft after navigating to the model picker", async
     "Summarize news",
     "",
   ]);
+});
+
+it("labels each skill with its category and opens its description from the text alone", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const environmentId = "skills-env";
+  ui.list.mockResolvedValue({
+    bots: [bot],
+    instances: [
+      { ...instance, capabilities: { ...instance.capabilities, config: { supported: true } } },
+    ],
+  });
+  ui.schedules.mockResolvedValue([]);
+  ui.config.mockResolvedValue({
+    sections: [
+      {
+        kind: "toggleList",
+        id: "skills",
+        label: "Skills",
+        items: [
+          {
+            id: "review",
+            label: "review",
+            group: "github",
+            description: "Reviews pull requests.",
+            enabled: false,
+          },
+          { id: "plain", label: "plain", group: "misc", enabled: true },
+        ],
+      },
+    ],
+  });
+  await refreshPaRoster(environmentId);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = {
+    [Symbol.dispose]: () => {
+      act(() => root.unmount());
+      clearPaRosterEnvironment(environmentId);
+    },
+  };
+  await act(async () =>
+    root.render(
+      <PaBotSettingsSheet
+        route={{ params: { environmentId, botId: bot.botId, tab: "toggles" } }}
+      />,
+    ),
+  );
+  expect(container.textContent).toContain("github");
+  expect(container.textContent).toContain("misc");
+  const description = [...container.querySelectorAll("span")].find(
+    (item) => item.textContent === "Reviews pull requests.",
+  )!;
+  expect(description.dataset.lines).toBe("2");
+  // No label override: a screen reader reads the name, category and description it shows.
+  const text = [...container.querySelectorAll("button")].find(
+    (item) => item.textContent === "reviewgithubReviews pull requests.",
+  )!;
+  expect(text.hasAttribute("aria-label")).toBe(false);
+  await act(async () => text.click());
+  expect(text.getAttribute("aria-expanded")).toBe("true");
+  expect(description.dataset.lines).toBeUndefined();
+  const toggle = container.querySelector<HTMLInputElement>('input[aria-label="review"]')!;
+  expect(toggle.checked).toBe(false);
+  await act(async () => toggle.click());
+  expect(toggle.checked).toBe(true);
+  expect(text.getAttribute("aria-expanded")).toBe("true");
+  // A row without a description has nothing to open.
+  expect(
+    [...container.querySelectorAll("button")].some((item) => item.textContent?.startsWith("plain")),
+  ).toBe(false);
 });

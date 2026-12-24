@@ -7,16 +7,19 @@ import {
   parsePaClientSlashAction,
   rankPaSlashCommands,
 } from "@t3tools/client-runtime/pa/slash";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { fitsPaMessageLimits } from "@t3tools/shared/paCitations";
 import {
   AuthProvidersManageScope,
   EnvironmentId,
+  type AssistantCitation,
   type PaBotSummary,
   type PaCapabilities,
   type PaSlashCommand,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useLayoutEffect, useRef, useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Platform, Pressable, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import Animated from "react-native-reanimated";
 
@@ -42,6 +45,7 @@ import {
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useMountedRef } from "../../lib/useMountedRef";
 import { useEnvironmentScope } from "../../state/session";
@@ -61,12 +65,19 @@ import { useVoiceInputController } from "../voice-input/useVoiceInputController"
 import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import { paBotChatView, type PaBotChat, type PaBotChatState } from "./paBotChat";
-import { PaPendingRequestCard, PaSecretRequestCard, PaSecretRequestDenied } from "./PaRequestCards";
-import { PaContextUsageStrip, PaQueueStrip, PaTodoProgress } from "./PaSessionStatus";
+import {
+  PaApprovalRequestCard,
+  PaClarifyRequestCard,
+  PaSecretRequestCard,
+  PaSecretRequestDenied,
+} from "./PaRequestCards";
+import { PaContextHairline, PaContextPanel, PaQueueStrip, PaTodoProgress } from "./PaSessionStatus";
 import { PaSlashCommandPopover } from "./PaSlashCommandPopover";
 import { usePaAttachments } from "./usePaAttachments";
 
 const EDITOR_LEADING_INSET = 14;
+/** The composer's own height that a card above it leaves room for. */
+const COMPOSER_SURFACE_ALLOWANCE = 72;
 
 /**
  * The Bot page's foot: the session's status, open requests and errors above a composer that
@@ -94,12 +105,19 @@ export function PaComposer(props: {
   readonly modelId: string | null;
   readonly reasoningLabel: string | null;
   readonly bottomInset: number;
+  /** The tallest a request card may grow between the header and the keyboard. */
+  readonly requestMaxHeight: number;
   readonly contentMaxWidth?: number;
   readonly onOpenModel: () => void;
   readonly onHeightChange: (height: number) => void;
   readonly onFocusChange: (focused: boolean) => void;
   /** True while the page stays mounted out of sight, so it does not claim the microphone. */
   readonly hidden: boolean;
+  /** Set while the draft can take a quote of one of the session's replies. */
+  readonly citeRef: RefObject<((citation: AssistantCitation) => void) | null>;
+  readonly onCiteAvailabilityChange: (available: boolean) => void;
+  /** "Go to message" on a quote chip in the draft. */
+  readonly onGoToCitation: (citation: AssistantCitation) => void;
 }) {
   const gt = useGT();
   const { chat, view, capabilities } = props;
@@ -109,6 +127,7 @@ export function PaComposer(props: {
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const [selection, setSelection] = useState<ComposerEditorSelection>({ start: 0, end: 0 });
   const [focused, setFocused] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
   const bodyText = useComposerTextRole();
   const textStyle = useComposerTextStyle(bodyText);
   const chrome = useComposerChrome();
@@ -126,8 +145,13 @@ export function PaComposer(props: {
   const ownerKey = voiceSessionId
     ? JSON.stringify(["pa", props.environmentId, props.bot.botId, voiceSessionId])
     : null;
+  const request = view.liveTurn.openRequests[0] ?? null;
+  // A question takes the composer's place, as in Code; nothing else can be sent meanwhile.
+  const clarify = request?.kind === "clarify" ? request : null;
+  // Dictation writes into the composer, so a question that replaces it also ends the recording.
+  const voiceBlocked = props.hidden || clarify !== null;
   const { session: recording } = useAtomValue(voiceInputAtom);
-  const startableOwner = disabled || busy || props.hidden ? null : ownerKey;
+  const startableOwner = disabled || busy || voiceBlocked ? null : ownerKey;
   const startableOwnerRef = useRef(startableOwner);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native input may finish flushing after the owner or its permission changes
   useLayoutEffect(() => {
@@ -135,20 +159,20 @@ export function PaComposer(props: {
   }, [startableOwner]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the global recorder outlives a hidden or unmounted Bot chat that owns its draft
   useLayoutEffect(() => {
-    if (props.hidden && voiceInputBlocksSubmission(recording.controller.currentState)) {
+    if (voiceBlocked && voiceInputBlocksSubmission(recording.controller.currentState)) {
       recording.cancel(ownerKey);
     }
     return () => {
       if (voiceInputBlocksSubmission(recording.controller.currentState)) recording.cancel(ownerKey);
     };
-  }, [recording, ownerKey, props.hidden]);
+  }, [recording, ownerKey, voiceBlocked]);
   const voiceInput = useVoiceInputController({
     ownerKey,
     label: props.bot.name,
     readDraftMessage: () =>
       voiceSessionId === null || chat.isDisposed() ? null : chat.getDraftFor(voiceSessionId),
     selection,
-    disabled: disabled || busy || props.hidden,
+    disabled: disabled || busy || voiceBlocked,
     hidden: props.hidden,
     onChangeDraftMessage: (text) => {
       if (voiceSessionId !== null) chat.setDraftForSession(voiceSessionId, text);
@@ -276,6 +300,43 @@ export function PaComposer(props: {
   };
 
   const error = liveTurn.error ?? uploads.error;
+  const canCite = !disabled && !locked && !voiceBlocked && voiceSessionId !== null;
+  const citeIntoDraft = !canCite
+    ? null
+    : (citation: AssistantCitation) => {
+        const text = chat.getDraftFor(voiceSessionId);
+        const start = Math.min(selection.start, text.length);
+        const end = Math.min(Math.max(selection.end, start), text.length);
+        const prefix = start > 0 && !/\s/.test(text[start - 1]!) ? " " : "";
+        const value = `${prefix}${serializeAssistantCitation(citation)} `;
+        const next = text.slice(0, start) + value + text.slice(end);
+        if (!fitsPaMessageLimits(next)) {
+          Dialog.alert(
+            gt("Could not add quote"),
+            gt(
+              "This quote would make the message too long to send. Shorten the draft or select less text.",
+            ),
+          );
+          return;
+        }
+        chat.setDraftForSession(voiceSessionId, next);
+        const cursor = start + value.length;
+        setSelection({ start: cursor, end: cursor });
+        editorRef.current?.focus();
+      };
+  const { citeRef, onCiteAvailabilityChange } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes whether the native text selection menu can offer Cite
+  useLayoutEffect(() => {
+    onCiteAvailabilityChange(canCite);
+  }, [canCite, onCiteAvailabilityChange]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the timeline's cite action this draft's insertion point while mounted
+  useLayoutEffect(() => {
+    citeRef.current = citeIntoDraft;
+    return () => {
+      if (citeRef.current === citeIntoDraft) citeRef.current = null;
+    };
+  });
+  const cardAboveMaxHeight = Math.max(160, props.requestMaxHeight - COMPOSER_SURFACE_ALLOWANCE);
   const stopButton = (
     <ComposerActionButton
       size={chrome.controlSize}
@@ -309,37 +370,34 @@ export function PaComposer(props: {
           onCancel={(item) => void chat.manageQueuedItem(item, "cancel")}
           onResolveUnknown={(item) => void chat.manageQueuedItem(item, "resolveUnknown")}
         />
-        <PaContextUsageStrip usage={liveTurn.usage} />
-        {liveTurn.openRequests.length > 0 ? (
-          <ScrollView style={{ maxHeight: 320 }} keyboardShouldPersistTaps="handled">
-            <View className="gap-2">
-              {liveTurn.openRequests.map((request) =>
-                request.kind === "secret" ? (
-                  disabled || !canManageProviders ? (
-                    <PaSecretRequestDenied key={request.requestId} />
-                  ) : (
-                    <PaSecretRequestCard
-                      key={request.requestId}
-                      request={request}
-                      responding={props.respondingIds.has(request.requestId)}
-                      onAnswer={(answer) => chat.respondSecret(request, answer)}
-                    />
-                  )
-                ) : (
-                  <PaPendingRequestCard
-                    key={request.requestId}
-                    request={request}
-                    responding={disabled || props.respondingIds.has(request.requestId)}
-                    answers={props.clarifyAnswers[request.requestId] ?? {}}
-                    onAnswerChange={(questionId, value) =>
-                      chat.setClarifyAnswer(request.requestId, questionId, value)
-                    }
-                    onRespond={(decision) => void chat.respondRequest(request, decision)}
-                  />
-                ),
-              )}
-            </View>
-          </ScrollView>
+        {contextOpen && !clarify ? <PaContextPanel usage={liveTurn.usage} /> : null}
+        {request && !clarify ? (
+          request.kind === "secret" ? (
+            disabled || !canManageProviders ? (
+              <PaSecretRequestDenied key={request.requestId} />
+            ) : (
+              <PaSecretRequestCard
+                key={request.requestId}
+                request={request}
+                maxHeight={cardAboveMaxHeight}
+                responding={props.respondingIds.has(request.requestId)}
+                onAnswer={(answer) => chat.respondSecret(request, answer)}
+              />
+            )
+          ) : (
+            <PaApprovalRequestCard
+              key={request.requestId}
+              request={request}
+              maxHeight={cardAboveMaxHeight}
+              responding={disabled || props.respondingIds.has(request.requestId)}
+              onRespond={(decision) => void chat.respondRequest(request, decision)}
+            />
+          )
+        ) : null}
+        {liveTurn.openRequests.length > 1 ? (
+          <Text className="px-3 text-2xs text-foreground-muted">
+            {gt("{count} more requests waiting", { count: liveTurn.openRequests.length - 1 })}
+          </Text>
         ) : null}
         {error ? (
           <View
@@ -367,226 +425,249 @@ export function PaComposer(props: {
             </Pressable>
           </View>
         ) : null}
-        <View>
-          {matchingCommands.length > 0 ? (
-            <ComposerPopoverAnchor>
-              <PaSlashCommandPopover commands={matchingCommands} onSelect={pickCommand} />
-            </ComposerPopoverAnchor>
-          ) : null}
-          <ComposerSurface
-            animateLayout={false}
-            style={{
-              borderRadius: chrome.borderRadius,
-              borderCurve: "circular",
-              overflow: "hidden",
-              paddingVertical: chrome.paddingVertical,
-            }}
-          >
-            <ComposerDictationError
-              error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
-              onDismiss={voiceInput.cancel}
-            />
-            {hasAttachments ? (
-              <View className="px-2 pt-2">
-                <ComposerAttachmentStrip
-                  environmentId={EnvironmentId.make(props.environmentId)}
-                  attachments={uploads.items}
-                  removalDisabled={busy || locked}
-                  onRemove={(id) => {
-                    if (!inFlight.current && !locked) uploads.remove(id);
-                  }}
-                  onPressPreview={setPreview}
-                  onPressDocument={(attachment) =>
-                    setPreview({
-                      kind: attachment.mimeType === "application/pdf" ? "pdf" : "document",
-                      attachment,
-                      name: attachment.name,
-                      mimeType: attachment.mimeType,
-                    })
-                  }
-                  imageSize={56}
-                />
-              </View>
+        {clarify ? (
+          <PaClarifyRequestCard
+            key={clarify.requestId}
+            request={clarify}
+            maxHeight={props.requestMaxHeight}
+            canOperate={!disabled}
+            responding={props.respondingIds.has(clarify.requestId)}
+            drafts={props.clarifyAnswers[clarify.requestId] ?? {}}
+            onDraftChange={(questionId, value) =>
+              chat.setClarifyAnswer(clarify.requestId, questionId, value)
+            }
+            onSubmit={() => void chat.respondRequest(clarify)}
+            onStop={view.running && canInterrupt ? () => void chat.interrupt() : undefined}
+          />
+        ) : (
+          <View>
+            {matchingCommands.length > 0 ? (
+              <ComposerPopoverAnchor>
+                <PaSlashCommandPopover commands={matchingCommands} onSelect={pickCommand} />
+              </ComposerPopoverAnchor>
             ) : null}
-            <View onLayout={compactEditor.onRowLayout}>
-              <ComposerDictationDraftContent
-                className="flex-row items-end"
-                compact
-                hidden={isVoiceInputPresented}
-              >
-                {uploads.enabled ? (
-                  <ComposerAttachmentButton
-                    size={chrome.controlSize}
-                    disabled={disabled || busy || locked}
-                    supportsImages={
-                      capabilities?.attachments?.images === true &&
-                      uploads.imageCount < (capabilities.attachments.maxImages ?? Infinity)
-                    }
-                    supportsFiles={capabilities?.attachments?.files === true}
-                    onPickMedia={() => uploads.pick("media")}
-                    onPickFiles={() => uploads.pick("files")}
-                  />
-                ) : (
-                  <View style={{ width: EDITOR_LEADING_INSET - 8 }} />
-                )}
-                <Animated.View
-                  className="min-w-0 flex-1"
-                  onLayout={compactEditor.onEditorLayout}
-                  style={[
-                    { minWidth: compactEditor.isExpanded ? 0 : INLINE_EDITOR_MIN_WIDTH },
-                    compactEditor.containerStyle,
-                    compactEditor.isExpanded ? { flex: 0, width: 0 } : undefined,
-                  ]}
-                />
-                {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
-                <Animated.View
-                  style={[
-                    compactEditor.editorStyle,
-                    // iOS destroys a view under display: none; the editor would lose its focus and caret.
-                    Platform.OS === "android" && isVoiceInputPresented
-                      ? { display: "none" }
-                      : undefined,
-                  ]}
-                >
-                  <ComposerEditor
-                    ref={editorRef}
-                    multiline
-                    value={draft}
-                    readOnly={disabled || (busy && hasAttachments) || locked}
-                    selection={selection}
-                    onChangeText={(text) => {
-                      if (!locked && voiceSessionId !== null) {
-                        chat.setDraftForSession(voiceSessionId, text);
-                      }
-                    }}
-                    onSelectionChange={setSelection}
-                    placeholder={
-                      slashCommands.length > 0
-                        ? gt("Message {name}, or type / for commands…", { name: props.bot.name })
-                        : gt("Message {name}", { name: props.bot.name })
-                    }
-                    onFocus={() => {
-                      setFocused(true);
-                      props.onFocusChange(true);
-                    }}
-                    onBlur={() => {
-                      setFocused(false);
-                      props.onFocusChange(false);
-                    }}
-                    onSubmit={() => {
-                      const first = matchingCommands[0];
-                      if (first && !isCompletePaSlashCommand(draft, slashCommands))
-                        pickCommand(first);
-                      else void send();
-                    }}
-                    submitTitle={sendMode === "queue" ? gt("Queue") : gt("Send")}
-                    {...compactEditor.editorProps}
-                    textStyle={textStyle}
-                  />
-                </Animated.View>
-                <View
-                  className="min-w-0 shrink flex-row items-center"
-                  style={
-                    compactEditor.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
-                  }
-                >
-                  {props.canSelectModel && capabilities?.models.supported ? (
-                    <Animated.View
-                      key={compactEditor.isExpanded ? "expanded" : "compact"}
-                      className="min-w-0 shrink flex-row items-center"
-                      entering={compactEditor.toolbarControlsEntering}
-                    >
-                      {/* Only the expanded label can truncate; shrinking the icon-only control clips the icon. */}
-                      <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
-                        <PaComposerModelControl
-                          size={chrome.controlSize}
-                          label={props.modelLabel}
-                          provider={props.modelProvider}
-                          model={props.modelId}
-                          reasoningLabel={props.reasoningLabel}
-                          iconOnly={!compactEditor.isExpanded}
-                          onPress={openModel}
-                        />
-                      </View>
-                    </Animated.View>
-                  ) : null}
-                  <ComposerDictationStartAction
-                    size={chrome.controlSize}
-                    state={voiceInput.state}
-                    isAvailable={voiceInput.isAvailable}
-                    disabled={disabled || busy || locked}
-                    onStart={() => void startDictation()}
-                    onCancel={voiceInput.cancel}
-                  />
-                  {view.running && !isClientCommand && canInterrupt ? stopButton : null}
-                  {canSteer && hasDraft ? (
-                    <ComposerActionButton
-                      size={chrome.controlSize}
-                      accessibilityLabel={gt("Steer the current turn")}
-                      icon="arrow.turn.left.up"
-                      disabled={!canSend}
-                      onPress={() => void send(true)}
-                    />
-                  ) : null}
-                  {showStopOnly ? null : (
-                    <ComposerActionButton
-                      size={chrome.controlSize}
-                      accessibilityLabel={sendMode === "queue" ? gt("Queue message") : gt("Send")}
-                      icon={sendMode === "queue" ? "tray.and.arrow.down" : "arrow.up"}
-                      variant="primary"
-                      disabled={!canSend}
-                      onPress={() => void send()}
-                    />
-                  )}
-                </View>
-              </ComposerDictationDraftContent>
-            </View>
-            <Animated.View
-              accessibilityElementsHidden={!isVoiceInputPresented}
-              collapsable={false}
-              importantForAccessibility={isVoiceInputPresented ? "auto" : "no-hide-descendants"}
-              pointerEvents={isVoiceInputPresented ? "auto" : "none"}
-              style={{ position: "absolute", bottom: chrome.paddingVertical, left: 0, right: 0 }}
+            <PaContextHairline
+              usage={liveTurn.usage}
+              open={contextOpen}
+              onToggle={() => setContextOpen((open) => !open)}
+            />
+            <ComposerSurface
+              animateLayout={false}
+              style={{
+                borderRadius: chrome.borderRadius,
+                borderCurve: "circular",
+                overflow: "hidden",
+                paddingVertical: chrome.paddingVertical,
+              }}
             >
-              <ComposerDictationToolbar
-                showsDictation={isVoiceInputPresented}
-                visible={isVoiceInputPresented}
-              >
-                <ComposerToolbarRow
-                  paddingBottom={0}
-                  paddingHorizontal={0}
-                  paddingTop={0}
-                  style={{ gap: 0 }}
+              <ComposerDictationError
+                error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
+                onDismiss={voiceInput.cancel}
+              />
+              {hasAttachments ? (
+                <View className="px-2 pt-2">
+                  <ComposerAttachmentStrip
+                    environmentId={EnvironmentId.make(props.environmentId)}
+                    attachments={uploads.items}
+                    removalDisabled={busy || locked}
+                    onRemove={(id) => {
+                      if (!inFlight.current && !locked) uploads.remove(id);
+                    }}
+                    onPressPreview={setPreview}
+                    onPressDocument={(attachment) =>
+                      setPreview({
+                        kind: attachment.mimeType === "application/pdf" ? "pdf" : "document",
+                        attachment,
+                        name: attachment.name,
+                        mimeType: attachment.mimeType,
+                      })
+                    }
+                    imageSize={56}
+                  />
+                </View>
+              ) : null}
+              <View onLayout={compactEditor.onRowLayout}>
+                <ComposerDictationDraftContent
+                  className="flex-row items-end"
+                  compact
+                  hidden={isVoiceInputPresented}
                 >
-                  <ComposerDictationCancelAction
-                    size={chrome.controlSize}
-                    presentation={voicePresentation}
-                    onCancel={voiceInput.cancel}
+                  {uploads.enabled ? (
+                    <ComposerAttachmentButton
+                      size={chrome.controlSize}
+                      disabled={disabled || busy || locked}
+                      supportsImages={
+                        capabilities?.attachments?.images === true &&
+                        uploads.imageCount < (capabilities.attachments.maxImages ?? Infinity)
+                      }
+                      supportsFiles={capabilities?.attachments?.files === true}
+                      onPickMedia={() => uploads.pick("media")}
+                      onPickFiles={() => uploads.pick("files")}
+                    />
+                  ) : (
+                    <View style={{ width: EDITOR_LEADING_INSET - 8 }} />
+                  )}
+                  <Animated.View
+                    className="min-w-0 flex-1"
+                    onLayout={compactEditor.onEditorLayout}
+                    style={[
+                      { minWidth: compactEditor.isExpanded ? 0 : INLINE_EDITOR_MIN_WIDTH },
+                      compactEditor.containerStyle,
+                      compactEditor.isExpanded ? { flex: 0, width: 0 } : undefined,
+                    ]}
                   />
-                  <ComposerDictationStatus
-                    audioLevels={voiceInput.audioLevels}
-                    elapsedSeconds={voiceInput.elapsedSeconds}
-                    phase={voiceInput.state.phase}
-                    presentation={voicePresentation}
-                  />
-                  <View className="shrink-0 flex-row items-center">
-                    <ComposerDictationPrimaryAction
+                  {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
+                  <Animated.View
+                    style={[
+                      compactEditor.editorStyle,
+                      // iOS destroys a view under display: none; the editor would lose its focus and caret.
+                      Platform.OS === "android" && isVoiceInputPresented
+                        ? { display: "none" }
+                        : undefined,
+                    ]}
+                  >
+                    <ComposerEditor
+                      ref={editorRef}
+                      onGoToCitation={props.onGoToCitation}
+                      draftWithinLimit={fitsPaMessageLimits}
+                      multiline
+                      value={draft}
+                      readOnly={disabled || (busy && hasAttachments) || locked}
+                      selection={selection}
+                      onChangeText={(text) => {
+                        if (!locked && voiceSessionId !== null) {
+                          chat.setDraftForSession(voiceSessionId, text);
+                        }
+                      }}
+                      onSelectionChange={setSelection}
+                      placeholder={
+                        slashCommands.length > 0
+                          ? gt("Message {name}, or type / for commands…", { name: props.bot.name })
+                          : gt("Message {name}", { name: props.bot.name })
+                      }
+                      onFocus={() => {
+                        setFocused(true);
+                        props.onFocusChange(true);
+                      }}
+                      onBlur={() => {
+                        setFocused(false);
+                        props.onFocusChange(false);
+                      }}
+                      onSubmit={() => {
+                        const first = matchingCommands[0];
+                        if (first && !isCompletePaSlashCommand(draft, slashCommands))
+                          pickCommand(first);
+                        else void send();
+                      }}
+                      submitTitle={sendMode === "queue" ? gt("Queue") : gt("Send")}
+                      {...compactEditor.editorProps}
+                      textStyle={textStyle}
+                    />
+                  </Animated.View>
+                  <View
+                    className="min-w-0 shrink flex-row items-center"
+                    style={
+                      compactEditor.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
+                    }
+                  >
+                    {props.canSelectModel && capabilities?.models.supported ? (
+                      <Animated.View
+                        key={compactEditor.isExpanded ? "expanded" : "compact"}
+                        className="min-w-0 shrink flex-row items-center"
+                        entering={compactEditor.toolbarControlsEntering}
+                      >
+                        {/* Only the expanded label can truncate; shrinking the icon-only control clips the icon. */}
+                        <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
+                          <PaComposerModelControl
+                            size={chrome.controlSize}
+                            label={props.modelLabel}
+                            provider={props.modelProvider}
+                            model={props.modelId}
+                            reasoningLabel={props.reasoningLabel}
+                            iconOnly={!compactEditor.isExpanded}
+                            onPress={openModel}
+                          />
+                        </View>
+                      </Animated.View>
+                    ) : null}
+                    <ComposerDictationStartAction
                       size={chrome.controlSize}
                       state={voiceInput.state}
-                      presentation={voicePresentation}
                       isAvailable={voiceInput.isAvailable}
-                      disabled={disabled || busy}
+                      disabled={disabled || busy || locked}
                       onStart={() => void startDictation()}
-                      onConfirm={voiceInput.stop}
                       onCancel={voiceInput.cancel}
                     />
                     {view.running && !isClientCommand && canInterrupt ? stopButton : null}
+                    {canSteer && hasDraft ? (
+                      <ComposerActionButton
+                        size={chrome.controlSize}
+                        accessibilityLabel={gt("Steer the current turn")}
+                        icon="arrow.turn.left.up"
+                        disabled={!canSend}
+                        onPress={() => void send(true)}
+                      />
+                    ) : null}
+                    {showStopOnly ? null : (
+                      <ComposerActionButton
+                        size={chrome.controlSize}
+                        accessibilityLabel={sendMode === "queue" ? gt("Queue message") : gt("Send")}
+                        icon={sendMode === "queue" ? "tray.and.arrow.down" : "arrow.up"}
+                        variant="primary"
+                        disabled={!canSend}
+                        onPress={() => void send()}
+                      />
+                    )}
                   </View>
-                </ComposerToolbarRow>
-              </ComposerDictationToolbar>
-            </Animated.View>
-          </ComposerSurface>
-        </View>
+                </ComposerDictationDraftContent>
+              </View>
+              <Animated.View
+                accessibilityElementsHidden={!isVoiceInputPresented}
+                collapsable={false}
+                importantForAccessibility={isVoiceInputPresented ? "auto" : "no-hide-descendants"}
+                pointerEvents={isVoiceInputPresented ? "auto" : "none"}
+                style={{ position: "absolute", bottom: chrome.paddingVertical, left: 0, right: 0 }}
+              >
+                <ComposerDictationToolbar
+                  showsDictation={isVoiceInputPresented}
+                  visible={isVoiceInputPresented}
+                >
+                  <ComposerToolbarRow
+                    paddingBottom={0}
+                    paddingHorizontal={0}
+                    paddingTop={0}
+                    style={{ gap: 0 }}
+                  >
+                    <ComposerDictationCancelAction
+                      size={chrome.controlSize}
+                      presentation={voicePresentation}
+                      onCancel={voiceInput.cancel}
+                    />
+                    <ComposerDictationStatus
+                      audioLevels={voiceInput.audioLevels}
+                      elapsedSeconds={voiceInput.elapsedSeconds}
+                      phase={voiceInput.state.phase}
+                      presentation={voicePresentation}
+                    />
+                    <View className="shrink-0 flex-row items-center">
+                      <ComposerDictationPrimaryAction
+                        size={chrome.controlSize}
+                        state={voiceInput.state}
+                        presentation={voicePresentation}
+                        isAvailable={voiceInput.isAvailable}
+                        disabled={disabled || busy}
+                        onStart={() => void startDictation()}
+                        onConfirm={voiceInput.stop}
+                        onCancel={voiceInput.cancel}
+                      />
+                      {view.running && !isClientCommand && canInterrupt ? stopButton : null}
+                    </View>
+                  </ComposerToolbarRow>
+                </ComposerDictationToolbar>
+              </Animated.View>
+            </ComposerSurface>
+          </View>
+        )}
       </View>
     </Animated.View>
   );

@@ -5,7 +5,7 @@ import {
   MessageId,
   ThreadId,
 } from "@t3tools/contracts";
-import { useState, type ReactNode } from "react";
+import { useState, type AnchorHTMLAttributes } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
@@ -18,6 +18,7 @@ import { chooseAudioDestination, chooseTranscriptCleanup } from "../../speech/vo
 
 const mocks = vi.hoisted(() => ({
   observeSource: vi.fn(),
+  navigate: vi.fn(),
   dispose: vi.fn(),
   transcribeCalls: 0,
   transcript: null as Promise<string> | null,
@@ -93,11 +94,15 @@ vi.mock(import("./AssistantCitationSource"), async (importOriginal) => ({
 }));
 vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useNavigate: () => vi.fn(),
-  Link: (({ children }: { children: ReactNode }) => <a>{children}</a>) as never,
+  useNavigate: () => mocks.navigate,
+  Link: (({ children, onClick }: AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <a href="#" onClick={onClick}>
+      {children}
+    </a>
+  )) as never,
 }));
 
-import { AssistantCitationChip } from "./AssistantCitationChip";
+import { AssistantCitationChip, AssistantCitationOpenContext } from "./AssistantCitationChip";
 
 const citation = {
   version: 1 as const,
@@ -365,4 +370,16 @@ describe("citation comment dictation", () => {
 
     await vi.waitFor(() => expect(onSave).toHaveBeenCalledWith("dictated comment"));
   });
+});
+
+it("opens a Code citation through the router even inside a Bot chat", async () => {
+  const openPa = vi.fn();
+  await using screen = await render(
+    <AssistantCitationOpenContext value={openPa}>
+      <AssistantCitationChip citation={citation} />
+    </AssistantCitationOpenContext>,
+  );
+  await screen.getByRole("link").click();
+  expect(mocks.navigate).toHaveBeenCalled();
+  expect(openPa).not.toHaveBeenCalled();
 });

@@ -1,5 +1,11 @@
 import { Atom } from "effect/reactivity";
-import { EnvironmentId, type PaBotSummary, type PaSchedule } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type PaBotSummary,
+  type PaCapabilities,
+  type PaModelCatalog,
+  type PaSchedule,
+} from "@t3tools/contracts";
 import { GTProvider } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -8,7 +14,7 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { BotSettingsSheet } from "./BotSettingsSheet";
 import { usePaBotsStore, applyPaBotWrite, loadPaBots } from "./paBotsStore";
-import { paApi } from "./paApi";
+import { paApi, paModelCatalogs } from "./paApi";
 
 vi.mock(import("./paApi"), async (original) => {
   const allowed = Atom.make(true);
@@ -16,6 +22,8 @@ vi.mock(import("./paApi"), async (original) => {
     ...(await original()),
     paUpdateMetaPermissionAtom: () => allowed,
     paMutateSchedulePermissionAtom: () => allowed,
+    paSelectModelPermissionAtom: () => allowed,
+    paPatchConfigPermissionAtom: () => allowed,
   };
 });
 
@@ -46,22 +54,29 @@ const bot: PaBotSummary = {
   primarySessionId: null,
 };
 
-function sheet(onOpenChange: (open: boolean) => void, selected: PaBotSummary = bot) {
+const capabilities: PaCapabilities = {
+  sessions: { create: false, rename: false },
+  execution: { interrupt: false, clarify: false, approvals: false },
+  config: { supported: false },
+  models: { supported: false, scope: "none", allowCustom: false },
+  schedules: { supported: true },
+  commands: { supported: false },
+  lifecycle: { create: false, delete: false },
+};
+
+function sheet(
+  onOpenChange: (open: boolean) => void,
+  selected: PaBotSummary = bot,
+  caps: PaCapabilities = capabilities,
+  onSaved: (patch?: Partial<PaBotSummary>) => void = () => {},
+) {
   return (
     <GTProvider locale="en" translations={{}}>
       <BotSettingsSheet
         open
         bot={selected}
-        capabilities={{
-          sessions: { create: false, rename: false },
-          execution: { interrupt: false, clarify: false, approvals: false },
-          config: { supported: false },
-          models: { supported: false, scope: "none", allowCustom: false },
-          schedules: { supported: true },
-          commands: { supported: false },
-          lifecycle: { create: false, delete: false },
-        }}
-        onSaved={() => {}}
+        capabilities={caps}
+        onSaved={onSaved}
         onOpenChange={onOpenChange}
       />
     </GTProvider>
@@ -203,4 +218,115 @@ it("keeps the settings draft through an offline read and ignores pre-write poll 
     await loadPaBots(true);
   });
   await expect.element(field).not.toBeInTheDocument();
+});
+
+it("applies a Model tab pick at once from folded provider groups, with nothing to save", async () => {
+  using spies = new DisposableStack();
+  spies.defer(() => paModelCatalogs.clear());
+  spies.use(vi.spyOn(paApi, "listSchedules")).mockResolvedValue([]);
+  const catalog: PaModelCatalog = {
+    scope: "agent",
+    allowCustom: false,
+    current: { provider: "p1", model: "old", reasoningEffort: "low" },
+    providers: [
+      {
+        id: "p1",
+        label: "First",
+        isCurrent: true,
+        tier: "primary",
+        models: [
+          {
+            id: "old",
+            reasoningLevels: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High" },
+            ],
+          },
+        ],
+      },
+      { id: "p2", label: "Second", isCurrent: false, tier: "detected", models: [{ id: "fast" }] },
+    ],
+  };
+  spies.use(vi.spyOn(paApi, "getBotModels")).mockResolvedValue(catalog);
+  const write = spies
+    .use(vi.spyOn(paApi, "selectBotModel"))
+    .mockResolvedValueOnce({
+      status: "applied",
+      current: { provider: "p1", model: "old", reasoningEffort: "high" },
+    })
+    .mockResolvedValueOnce({ status: "applied", current: { provider: "p2", model: "fast" } });
+  const saved = vi.fn();
+  await using _screen = await render(
+    sheet(
+      vi.fn(),
+      bot,
+      { ...capabilities, models: { supported: true, scope: "agent", allowCustom: false } },
+      saved,
+    ),
+  );
+  await page.getByRole("button", { name: "Model", exact: true }).click();
+  await expect.element(page.getByRole("radio", { name: "old", exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: "Save & Close" }).elements()).toHaveLength(0);
+  expect(page.getByRole("combobox").elements()).toHaveLength(0);
+
+  await page.getByRole("radio", { name: "High" }).click();
+  expect(write).toHaveBeenLastCalledWith(EnvironmentId.make("settings-test"), {
+    botId: bot.botId,
+    reasoningEffort: "high",
+    confirm: true,
+  });
+
+  await expect.poll(() => saved.mock.calls.at(-1)).toEqual([{}]);
+  const second = page.getByRole("button", { name: /^Second/ });
+  await expect.element(second).toHaveAttribute("aria-expanded", "false");
+  expect(page.getByRole("radio", { name: "fast", exact: true }).elements()).toHaveLength(0);
+  await second.click();
+  await page.getByRole("radio", { name: "fast", exact: true }).click();
+  expect(write).toHaveBeenLastCalledWith(EnvironmentId.make("settings-test"), {
+    botId: bot.botId,
+    provider: "p2",
+    model: "fast",
+    confirm: true,
+  });
+  await expect.poll(() => saved.mock.calls.at(-1)).toEqual([{ model: "fast", provider: "p2" }]);
+
+  // A search opens every matching group and folds none.
+  await page.getByRole("searchbox", { name: "Search models or providers" }).fill("o");
+  expect(page.getByRole("button", { name: /^First/ }).elements()).toHaveLength(0);
+});
+
+it("labels each skill with its category and opens its full description from the text alone", async () => {
+  using spies = new DisposableStack();
+  spies.use(vi.spyOn(paApi, "listSchedules")).mockResolvedValue([]);
+  const description = "Reads pull requests and writes a review. ".repeat(8).trim();
+  spies.use(vi.spyOn(paApi, "getBotConfig")).mockResolvedValue({
+    sections: [
+      {
+        kind: "toggleList",
+        id: "skills",
+        label: "Skills",
+        items: [
+          { id: "review", label: "review", group: "github", description, enabled: false },
+          { id: "plain", label: "plain", group: "misc", enabled: true },
+        ],
+      },
+    ],
+  });
+  await using _screen = await render(
+    sheet(vi.fn(), bot, { ...capabilities, config: { supported: true } }),
+  );
+  await page.getByRole("button", { name: "Capabilities" }).click();
+  await expect.element(page.getByText("github", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("misc", { exact: true })).toBeVisible();
+  const text = page.getByRole("button", { name: /^review/ });
+  const clamp = page.getByText(description);
+  await expect.element(clamp).toHaveClass(/line-clamp-2/);
+  await text.click();
+  await expect.element(text).toHaveAttribute("aria-expanded", "true");
+  await expect.element(clamp).not.toHaveClass(/line-clamp-2/);
+  const toggle = page.getByRole("switch", { name: "review" });
+  await expect.element(toggle).not.toBeChecked();
+  await toggle.click();
+  await expect.element(toggle).toBeChecked();
+  await expect.element(text).toHaveAttribute("aria-expanded", "true");
 });

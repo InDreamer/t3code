@@ -1,5 +1,9 @@
 import * as Schema from "effect/Schema";
-import { ChatAttachmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+} from "./chatAttachment.ts";
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 const PA_SLUG_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/;
@@ -516,6 +520,8 @@ export const PaMessage = Schema.Struct({
   /** The engine's durable row number, when it has one; orders rows across pages. */
   rowId: Schema.optionalKey(Schema.Number),
   submissionId: Schema.optionalKey(Schema.String),
+  /** A user message delivered during the running turn. */
+  steer: Schema.optionalKey(Schema.Literal(true)),
   /** The row was too large to page whole: only the head of its text is here. */
   truncated: Schema.optionalKey(Schema.Boolean),
   /** Compaction rows: how many messages the summary replaced. */
@@ -556,10 +562,17 @@ export const PaGetMessagesResult = Schema.Struct({
 });
 export type PaGetMessagesResult = typeof PaGetMessagesResult.Type;
 
+/** What the engine accepts once quotes are expanded; the raw draft may carry longer citation links. */
+export const PA_MESSAGE_MAX_CHARS = 64_000;
+
 export const PaSendMessageInput = Schema.Struct({
   botId: PaBotId,
   sessionId: PaSessionId,
-  text: Schema.String.check(Schema.isMaxLength(64_000)),
+  /**
+   * May hold `t3-citation:` quotes of the session's replies: the server sends the engine plain
+   * quotes and restores the links on the stored user row.
+   */
+  text: Schema.String.check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS)),
   attachments: Schema.optionalKey(
     Schema.Array(PaAttachment).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
   ),
@@ -636,7 +649,10 @@ export type PaTodoState = typeof PaTodoState.Type;
 export const PaSteerSessionInput = Schema.Struct({
   botId: PaBotId,
   sessionId: PaSessionId,
-  text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64_000)),
+  text: Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS),
+  ),
 });
 export type PaSteerSessionInput = typeof PaSteerSessionInput.Type;
 

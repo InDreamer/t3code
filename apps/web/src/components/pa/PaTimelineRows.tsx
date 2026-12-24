@@ -372,7 +372,12 @@ export const PaAssistantMessageRow = memo(function PaAssistantMessageRow({
   alwaysShowMeta = false,
   compactBottom = false,
   commentary = false,
+  citationSource,
 }: {
+  /** Marks a stored reply as quotable; streaming text has no stable id yet. */
+  readonly citationSource?:
+    | { readonly messageId: string; readonly environmentId: string; readonly threadId: string }
+    | undefined;
   readonly text: string;
   readonly timestamp?: number | null;
   readonly streaming?: boolean;
@@ -387,14 +392,22 @@ export const PaAssistantMessageRow = memo(function PaAssistantMessageRow({
         compactBottom ? "pb-2" : "pb-4",
       )}
     >
-      <ChatMarkdown
-        text={text}
-        renderInsights
-        cwd={undefined}
-        isStreaming={streaming}
-        lineBreaks={shouldPreserveAssistantLineBreaks(text)}
-        headingLevelOffset={MESSAGE_HEADING_LEVEL}
-      />
+      <div
+        tabIndex={citationSource ? -1 : undefined}
+        className="outline-none"
+        data-assistant-citation-source={citationSource?.messageId}
+        data-assistant-citation-environment={citationSource?.environmentId}
+        data-assistant-citation-thread={citationSource?.threadId}
+      >
+        <ChatMarkdown
+          text={text}
+          renderInsights
+          cwd={undefined}
+          isStreaming={streaming}
+          lineBreaks={shouldPreserveAssistantLineBreaks(text)}
+          headingLevelOffset={MESSAGE_HEADING_LEVEL}
+        />
+      </div>
       {!streaming && !commentary && text.trim().length > 0 ? (
         <div
           className={cn(

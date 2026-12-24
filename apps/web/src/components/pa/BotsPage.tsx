@@ -5,7 +5,7 @@ import { T, useGT, Var } from "gt-react";
 import { Loader2Icon, PlusIcon } from "lucide-react";
 import { useEffect } from "react";
 
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "../../state/environments";
 import { isElectron } from "~/env";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
@@ -33,7 +33,8 @@ export interface BotsSearch {
 
 export function BotsPage() {
   const gt = useGT();
-  const mayCreate = useAtomValue(paCreateBotPermissionAtom(usePrimaryEnvironmentId()));
+  const environmentId = usePrimaryEnvironmentId();
+  const mayCreate = useAtomValue(paCreateBotPermissionAtom(environmentId));
   const search = useSearch({ from: "/_chat/bots" });
   const navigate = useNavigate();
   const { instances, bots, loading, error, lastBotId, createOpen, settingsBotId } =
@@ -171,7 +172,7 @@ export function BotsPage() {
           if (!open) setPaSettingsBotId(null);
         }}
         onSaved={(patch) => {
-          if (!settingsBot) return;
+          if (!settingsBot || readPrimaryEnvironmentId() !== environmentId) return;
           bumpWebPaBotSettings(settingsBot.botId);
           void applyPaBotWrite(settingsBot, patch ?? {});
         }}

@@ -323,6 +323,10 @@
       "types": "./src/assistantCitations.ts",
       "import": "./src/assistantCitations.ts"
     },
+    "./paCitations": {
+      "types": "./src/paCitations.ts",
+      "import": "./src/paCitations.ts"
+    },
     "./promptLinks": {
       "types": "./src/promptLinks.ts",
       "import": "./src/promptLinks.ts"

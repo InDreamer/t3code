@@ -124,10 +124,11 @@ export function expandCollapsedComposerCursor(
   text: string,
   cursorInput: number,
   literalText = false,
+  citationsOnly = false,
 ): number {
   if (literalText) return clampCursor(text, cursorInput);
   const collapsedCursor = clampCursor(text, cursorInput);
-  const segments = splitPromptIntoComposerSegments(text);
+  const segments = splitPromptIntoComposerSegments(text, citationsOnly);
   if (segments.length === 0) {
     return collapsedCursor;
   }
@@ -195,10 +196,11 @@ export function clampCollapsedComposerCursor(
   text: string,
   cursorInput: number,
   literalText = false,
+  citationsOnly = false,
 ): number {
   if (literalText) return clampCursor(text, cursorInput);
   return clampCollapsedComposerCursorForSegments(
-    splitPromptIntoComposerSegments(text),
+    splitPromptIntoComposerSegments(text, citationsOnly),
     cursorInput,
   );
 }
@@ -207,10 +209,11 @@ export function collapseExpandedComposerCursor(
   text: string,
   cursorInput: number,
   literalText = false,
+  citationsOnly = false,
 ): number {
   if (literalText) return clampCursor(text, cursorInput);
   const expandedCursor = clampCursor(text, cursorInput);
-  const segments = splitPromptIntoComposerSegments(text);
+  const segments = splitPromptIntoComposerSegments(text, citationsOnly);
   if (segments.length === 0) {
     return expandedCursor;
   }

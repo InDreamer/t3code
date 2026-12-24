@@ -1,4 +1,4 @@
-import { hasPaContextUsage } from "@t3tools/client-runtime/pa/session-status";
+import { hasPaContextUsage, paContextMeter } from "@t3tools/client-runtime/pa/session-status";
 import { summarizePaTodos } from "@t3tools/client-runtime/pa/timeline";
 import type { PaContextUsage, PaQueuedItem, PaTodoState } from "@t3tools/contracts";
 import { T, useGT, useLocale } from "gt-react-native";
@@ -203,65 +203,88 @@ function useTokenFormat() {
   return (tokens: number) => format.format(tokens);
 }
 
-/** How full the session's context is; hidden until the engine reports it. */
-export function PaContextUsageStrip(props: { readonly usage: PaContextUsage | null }) {
+/**
+ * How full the session's context is, as a hairline along the composer's top edge. Hidden until
+ * the engine reports it; a tap opens the details above the composer. It renders beside the
+ * clipped composer surface, so its touch area reaches up into the gap and never over the controls.
+ */
+export function PaContextHairline(props: {
+  readonly usage: PaContextUsage | null;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}) {
   const gt = useGT();
   const tokens = useTokenFormat();
-  const [expanded, setExpanded] = useState(false);
+  const { usage } = props;
+  if (!hasPaContextUsage(usage)) return null;
+  const meter = paContextMeter(usage);
+  return (
+    <Pressable
+      testID="pa-context-hairline"
+      accessibilityRole="button"
+      accessibilityState={{ expanded: props.open }}
+      accessibilityLabel={
+        meter.percent !== null
+          ? gt("Context usage {percent}%", { percent: Math.round(meter.percent) })
+          : gt("Context usage {tokens} tokens", { tokens: tokens(usage.contextUsed) })
+      }
+      onPress={props.onToggle}
+      className="mx-4 h-3 justify-end"
+    >
+      <View className="h-0.5 overflow-hidden rounded-full bg-foreground/8">
+        {meter.percent !== null ? (
+          <View
+            className={cn(
+              "h-full rounded-full",
+              meter.warning ? "bg-warning" : props.open ? "bg-primary" : "bg-foreground-muted",
+            )}
+            style={{ width: `${Math.min(100, Math.max(0, meter.percent))}%` }}
+          />
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
+/** The context details the hairline opens: used and max, share, session total, compactions. */
+export function PaContextPanel(props: { readonly usage: PaContextUsage | null }) {
+  const gt = useGT();
+  const tokens = useTokenFormat();
   const { usage } = props;
   if (!hasPaContextUsage(usage)) return null;
   const max = usage.contextMax !== null && usage.contextMax > 0 ? usage.contextMax : null;
-  const percent = max !== null && usage.contextPercent !== null ? usage.contextPercent : null;
+  const meter = paContextMeter(usage);
   return (
-    <View className={CARD}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        accessibilityLabel={
-          percent !== null
-            ? gt("Context usage {percent}%", { percent: Math.round(percent) })
-            : gt("Context usage {tokens} tokens", { tokens: tokens(usage.contextUsed) })
-        }
-        onPress={() => setExpanded((open) => !open)}
-        className="flex-row items-center gap-2 px-3 py-2 active:opacity-70"
-      >
-        <SymbolView name="chart.bar.xaxis" size={13} tintColorClassName="accent-icon-muted" />
-        <Text className="shrink-0 text-xs font-t3-medium text-foreground">
-          <T>Context</T>
+    <View testID="pa-context-panel" className={cn(CARD, "gap-0.5 px-3 py-2")}>
+      <View className="flex-row items-center gap-2">
+        <Text className="min-w-0 flex-1 text-xs font-t3-medium text-foreground">
+          {max !== null
+            ? gt("{used} of {max} tokens in context", {
+                used: tokens(usage.contextUsed),
+                max: tokens(max),
+              })
+            : gt("{used} tokens in context", { used: tokens(usage.contextUsed) })}
         </Text>
-        <View className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-subtle-strong">
-          {percent !== null ? (
-            <View
-              className={percent >= 85 ? "h-full bg-warning" : "h-full bg-primary"}
-              style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
-            />
-          ) : null}
-        </View>
-        <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
-          {percent !== null ? `${Math.round(percent)}%` : tokens(usage.contextUsed)}
-        </Text>
-      </Pressable>
-      {expanded ? (
-        <View className="gap-0.5 border-t border-border-subtle px-3 py-2">
-          <Text className="text-xs text-foreground-muted">
-            {max !== null
-              ? gt("{used} of {max} tokens in context", {
-                  used: tokens(usage.contextUsed),
-                  max: tokens(max),
-                })
-              : gt("{used} tokens in context", { used: tokens(usage.contextUsed) })}
+        {meter.percent !== null ? (
+          <Text
+            className={cn(
+              "shrink-0 text-xs tabular-nums",
+              meter.warning ? "text-warning-foreground" : "text-foreground-muted",
+            )}
+          >
+            {`${Math.round(meter.percent)}%`}
           </Text>
-          {usage.totalTokens !== undefined ? (
-            <Text className="text-xs text-foreground-muted">
-              {gt("{tokens} tokens used in this session", { tokens: tokens(usage.totalTokens) })}
-            </Text>
-          ) : null}
-          {usage.compressionCount ? (
-            <Text className="text-xs text-foreground-muted">
-              {gt("Compactions: {count}", { count: usage.compressionCount })}
-            </Text>
-          ) : null}
-        </View>
+        ) : null}
+      </View>
+      {usage.totalTokens !== undefined ? (
+        <Text className="text-xs text-foreground-muted">
+          {gt("{tokens} tokens used in this session", { tokens: tokens(usage.totalTokens) })}
+        </Text>
+      ) : null}
+      {usage.compressionCount ? (
+        <Text className="text-xs text-foreground-muted">
+          {gt("Compactions: {count}", { count: usage.compressionCount })}
+        </Text>
       ) : null}
     </View>
   );

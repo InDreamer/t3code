@@ -77,6 +77,50 @@ export function filterPaModelProviders(
     .filter((provider) => provider.models.length > 0);
 }
 
+export interface PaProviderGroup {
+  readonly provider: PaModelProvider;
+  /** A search shows every match open, so its groups do not fold. */
+  readonly collapsible: boolean;
+  readonly expanded: boolean;
+}
+
+/**
+ * Every provider folds behind its header: the current one starts open, the rest closed, and a
+ * search opens every match. `overrides` holds the open state the user chose for a provider, so a
+ * pick that moves the current provider never folds the group the user just opened.
+ */
+export function resolvePaProviderGroups(
+  providers: ReadonlyArray<PaModelProvider>,
+  options: {
+    readonly query: string;
+    readonly currentProvider: string | null;
+    readonly overrides: ReadonlyMap<string, boolean>;
+  },
+): ReadonlyArray<PaProviderGroup> {
+  const groups = filterPaModelProviders(providers, options.query);
+  if (options.query.trim()) {
+    return groups.map((provider) => ({ provider, collapsible: false, expanded: true }));
+  }
+  const openByDefault =
+    groups.find((group) => group.id === options.currentProvider)?.id ??
+    groups.find((group) => group.isCurrent)?.id ??
+    groups[0]?.id;
+  return groups.map((provider) => ({
+    provider,
+    collapsible: true,
+    expanded: options.overrides.get(provider.id) ?? provider.id === openByDefault,
+  }));
+}
+
+/** Records the user folding or opening one provider shown as `expanded`. */
+export function togglePaProviderGroup(
+  overrides: ReadonlyMap<string, boolean>,
+  providerId: string,
+  expanded: boolean,
+): ReadonlyMap<string, boolean> {
+  return new Map(overrides).set(providerId, !expanded);
+}
+
 interface PaModelSelectionInput {
   readonly catalog: PaModelCatalog | null;
   readonly bot: Pick<PaBotSummary, "model" | "provider"> | null;

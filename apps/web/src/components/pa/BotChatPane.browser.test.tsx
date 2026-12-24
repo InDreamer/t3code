@@ -4,12 +4,15 @@ import * as sessionState from "../../state/session";
 import { Atom } from "effect/reactivity";
 import {
   EnvironmentId,
+  MessageId,
+  ThreadId,
   PaError,
   type PaCapabilities,
   type PaModelCatalog,
   type PaStreamEvent,
   type PaSteerSessionResult,
 } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
 import { BotChatPane } from "./BotChatPane";
@@ -19,6 +22,11 @@ import { SecretRequestField } from "../chat/SecretRequestField";
 import { paApi, paModelCatalogs, paSelectModelPermissionAtom, paSendPermissionAtom } from "./paApi";
 import { toastManager } from "../ui/toast";
 import type { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
+
+type Screen = Awaited<ReturnType<typeof render>>;
+/** The composer is a rich editor, so its draft is its text, not a form value. */
+const expectDraft = (screen: Screen, text: string) =>
+  expect.poll(() => screen.getByRole("textbox").element().textContent ?? "").toBe(text);
 
 const voice = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -297,9 +305,9 @@ it.each(["complete", "switched", "queued", "voice"] as const)(
       );
     else expect(flow.send).not.toHaveBeenCalled();
     if (scenario === "switched") {
-      await expect.element(screen.getByRole("textbox")).toHaveValue("");
+      await expectDraft(screen, "");
       await screen.rerender(flow.view("deep"));
-      await expect.element(screen.getByRole("textbox")).toHaveValue("focus on tests");
+      await expectDraft(screen, "focus on tests");
     }
     if (scenario === "complete") {
       expect(flow.read).toHaveBeenCalledWith(bot.botId, "deep", { limit: 50 });
@@ -337,9 +345,9 @@ it.each(["lost reply", "idle snapshot"] as const)(
         receipt.reject(new Error("lost"));
         await receipt.promise.catch(() => undefined);
       });
-      await expect.element(screen.getByRole("textbox")).toHaveValue("another draft");
+      await expectDraft(screen, "another draft");
       await screen.rerender(flow.view("deep"));
-      await expect.element(screen.getByRole("textbox")).toHaveValue("plan");
+      await expectDraft(screen, "plan");
     } else {
       await act(() => flow.emit({ type: "turn.started", sessionId: "deep", resumeToken: "start" }));
       flow.read.mockResolvedValue({
@@ -491,11 +499,11 @@ it("keeps an operate-only user's model command in the composer", async () => {
   const draft = screen.getByRole("textbox");
   await draft.fill("/model");
   await userEvent.keyboard("{Enter}");
-  await expect.element(draft).toHaveValue("/model");
+  await expectDraft(screen, "/model");
   expect(flow.send).not.toHaveBeenCalled();
 });
 
-it("confirms the exact cross-provider search match in the composer's environment, not an IME Enter", async () => {
+it("applies the exact cross-provider search match in the composer's environment, not an IME Enter", async () => {
   using spies = new DisposableStack();
   const flow = setup(spies);
   const allowed = Atom.make(true);
@@ -522,7 +530,6 @@ it("confirms the exact cross-provider search match in the composer's environment
   const current = { provider: "p2", model: "fast" };
   const write = spies
     .use(vi.spyOn(paApi, "selectBotModel"))
-    .mockResolvedValueOnce({ status: "confirmRequired", message: "Confirm this model" })
     .mockResolvedValueOnce({ status: "applied", current });
   await using screen = await render(
     flow.view("deep", {
@@ -551,18 +558,17 @@ it("confirms the exact cross-provider search match in the composer's environment
     }
   });
   expect(write).not.toHaveBeenCalled();
-  await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Confirm this model")).toBeVisible();
-  const change = { botId: bot.botId, sessionId: "deep", ...current };
-  expect(write).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("pa-browser"), change);
   const switched = Promise.withResolvers<PaModelCatalog>();
   read.mockReturnValueOnce(switched.promise);
-  await page.getByRole("button", { name: "Confirm switch" }).click();
+  await userEvent.keyboard("{Enter}");
   await expect
-    .element(page.getByRole("radiogroup", { name: "Second" }).getByText("Current"))
-    .toBeVisible();
-  expect(write).toHaveBeenLastCalledWith(EnvironmentId.make("pa-browser"), {
-    ...change,
+    .element(page.getByRole("radio", { name: "fast", exact: true }))
+    .toHaveAttribute("aria-checked", "true");
+  // A pick is the confirmation, so the engine never asks for a second one.
+  expect(write).toHaveBeenCalledExactlyOnceWith(EnvironmentId.make("pa-browser"), {
+    botId: bot.botId,
+    sessionId: "deep",
+    ...current,
     confirm: true,
   });
   expect(read).toHaveBeenCalledTimes(3);
@@ -591,7 +597,7 @@ it("drops clarify answers after the request resolves or the session changes", as
         },
       }),
     );
-  const answer = screen.getByPlaceholder("Enter your reply…");
+  const answer = screen.getByRole("textbox", { name: "Custom answer" });
   await open("deep");
   await answer.fill("first");
   await act(() =>
@@ -646,7 +652,7 @@ it("leaves ordinary secret inputs unlimited and applies the PA response limit", 
   expect(screen.container.querySelector('input[type="password"]')).not.toHaveAttribute("maxlength");
 });
 
-it("leaves text-only paste native and consumes the companion text of an attachment paste", async () => {
+it("pastes text into the draft and consumes the companion text of an attachment paste", async () => {
   using spies = new DisposableStack();
   spies
     .use(vi.spyOn(attachmentEnvironment.createUploadUrl, "permissionAtom"))
@@ -656,6 +662,7 @@ it("leaves text-only paste native and consumes the companion text of an attachme
     flow.view("deep", { ...capabilities, attachments: { files: true, images: false } }),
   );
   const textbox = screen.getByRole("textbox").element();
+  await screen.getByRole("textbox").click();
   const paste = async (data: DataTransfer) => {
     const event = new ClipboardEvent("paste", {
       bubbles: true,
@@ -669,11 +676,11 @@ it("leaves text-only paste native and consumes the companion text of an attachme
   };
   const data = new DataTransfer();
   data.setData("text/plain", "Native paste");
-  using read = vi.spyOn(data, "getData");
-  expect(await paste(data)).toBe(false);
-  expect(read).not.toHaveBeenCalled();
+  await paste(data);
+  await expectDraft(screen, "Native paste");
   data.items.add(new File(["<svg/>"], "diagram.svg", { type: "image/svg+xml" }));
   expect(await paste(data)).toBe(true);
+  await expectDraft(screen, "Native paste");
 });
 
 it("shows a credential request as read-only without provider management permission", async () => {
@@ -963,30 +970,33 @@ it("dictates at the caret and freezes the draft while recording", async () => {
   await using screen = await render(flow.view("deep"));
   expect(voice.input?.offerSetup).toBe(true);
   await screen.getByRole("textbox").fill("hello world");
-  const field = screen.container.querySelector("textarea");
-  if (!field) throw new Error("The composer has no textarea");
-  field.setSelectionRange(5, 5);
+  const field = screen.getByRole("textbox").element();
+  const text = field.querySelector("p")?.firstChild;
+  if (!(text instanceof Text)) throw new Error("The composer draft did not render.");
+  await act(() => window.getSelection()?.collapse(text, "hello".length));
   expect(voice.input?.ownerKey).toBe(JSON.stringify(["pa", "pa-browser", bot.botId, "deep"]));
   expect(voice.input?.label).toBe(bot.name);
   expect(voice.input?.offerSetup).toBe(false);
   expect(voice.input?.persistentDraft).toBeUndefined();
-  expect(voice.input?.readDraft()).toEqual({
-    text: "hello world",
-    selection: { start: 5, end: 5 },
-  });
+  await expect
+    .poll(() => voice.input?.readDraft())
+    .toEqual({
+      text: "hello world",
+      selection: { start: 5, end: 5 },
+    });
 
   await screen.getByRole("button", { name: "Start voice input" }).click();
-  await expect.element(screen.getByRole("textbox")).toHaveAttribute("readonly");
+  await expect.element(screen.getByRole("textbox")).toHaveAttribute("aria-readonly", "true");
   await expect
     .element(screen.getByRole("status", { name: "Live transcription" }))
     .toHaveTextContent("there");
 
   await act(() => finishDictation("hello there world", 11));
-  await expect.element(screen.getByRole("textbox")).toHaveValue("hello there world");
-  await expect.element(screen.getByRole("textbox")).not.toHaveAttribute("readonly");
+  await expectDraft(screen, "hello there world");
+  await expect.element(screen.getByRole("textbox")).not.toHaveAttribute("aria-readonly");
   await vi.waitFor(() => {
     expect(document.activeElement).toBe(field);
-    expect([field.selectionStart, field.selectionEnd]).toEqual([11, 11]);
+    expect(voice.input?.readDraft().selection).toEqual({ start: 11, end: 11 });
   });
   expect(flow.send).not.toHaveBeenCalled();
 });
@@ -1011,8 +1021,8 @@ it("only fills the draft when dictation finishes, even with a command", async ()
   );
   await screen.getByRole("button", { name: "Start voice input" }).click();
   await act(() => finishDictation("/stop", 5));
-  const draft = screen.getByRole("combobox");
-  await expect.element(draft).toHaveValue("/stop");
+  const draft = screen.getByRole("textbox");
+  await expectDraft(screen, "/stop");
   const activeId = draft.element().getAttribute("aria-activedescendant");
   expect(document.getElementById(activeId ?? "")?.textContent).toContain("/stop");
   expect(flow.send).not.toHaveBeenCalled();
@@ -1041,5 +1051,163 @@ it("sends the finished transcript when Send is pressed mid-recording", async () 
     true,
     [],
   );
-  await expect.element(screen.getByRole("textbox")).toHaveValue("");
+  await expectDraft(screen, "");
+});
+
+it("cites a Bot reply into the draft and jumps back to it from the sent quote", async () => {
+  using spies = new DisposableStack();
+  const flow = setup(spies);
+  const reply = "The deploy finished at noon without errors.";
+  flow.read.mockResolvedValue({
+    messages: [{ id: "row-1", role: "assistant", rowKind: "message", text: reply, timestamp: 1 }],
+    nextCursor: null,
+  });
+  await using screen = await render(flow.view("deep"));
+  await act(() =>
+    flow.emit({
+      type: "snapshot",
+      sessionId: "deep",
+      running: false,
+      openRequests: [],
+      snapshotRequired: false,
+      resumeToken: "idle",
+    }),
+  );
+  await userEvent.tripleClick(screen.getByText(reply));
+  await page.getByRole("button", { name: "Cite selection in composer" }).click();
+  await screen.getByRole("button", { name: "Send" }).click();
+  expect(flow.send).toHaveBeenCalledOnce();
+  const sent = flow.send.mock.calls[0]![2];
+  expect(sent).toMatch(/^\[Assistant quote\]\(t3-citation:\/\/v1\//);
+  expect(sent).toContain(encodeURIComponent("pa/hermes%3Amain/deep"));
+
+  // The server hands the rich text back on every read, so the sent row shows the quote card.
+  flow.read.mockResolvedValue({
+    messages: [
+      { id: "row-1", role: "assistant", rowKind: "message", text: reply, timestamp: 1 },
+      { id: "row-2", role: "user", rowKind: "message", text: sent, timestamp: 2 },
+    ],
+    nextCursor: null,
+  });
+  await act(() =>
+    flow.emit({ type: "turn.completed", status: "complete", sessionId: "deep", resumeToken: "2" }),
+  );
+  const source = screen.container.querySelector<HTMLElement>(
+    '[data-assistant-citation-source="row-1"]',
+  );
+  expect(source?.dataset.assistantCitationThread).toBe("pa/hermes%3Amain/deep");
+  await screen
+    .getByRole("link", { name: /Go to quoted response/ })
+    .last()
+    .click();
+  await vi.waitFor(() => expect(document.activeElement).toBe(source));
+  expect(CSS.highlights.has("t3-assistant-citation")).toBe(true);
+});
+
+it("shows the context hairline only once the session reports its context usage", async () => {
+  using spies = new DisposableStack();
+  const flow = setup(spies);
+  await using screen = await render(flow.view("deep"));
+  const hairline = () => screen.container.querySelector("[data-pa-context-hairline]");
+  expect(hairline()).toBeNull();
+  await act(() =>
+    flow.emit({
+      type: "usage.updated",
+      sessionId: "deep",
+      resumeToken: "u",
+      usage: { contextUsed: 90_000, contextMax: 100_000, contextPercent: 90 },
+    }),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: /^Context usage/ }))
+    .toHaveAttribute("data-pa-context-hairline");
+  expect(hairline()?.querySelector(".bg-warning")).not.toBeNull();
+  // The header no longer carries its own context gauge.
+  expect(screen.container.querySelector("header [data-pa-context-hairline]")).toBeNull();
+});
+
+it("answers a clarify question by option or by custom text, never both", async () => {
+  using spies = new DisposableStack();
+  const flow = setup(spies);
+  const respond = spies.use(vi.spyOn(paApi, "respondRequest")).mockResolvedValue(undefined);
+  await using screen = await render(flow.view("deep"));
+  await act(() =>
+    flow.emit({
+      type: "request.opened",
+      sessionId: "deep",
+      resumeToken: "q",
+      request: {
+        kind: "clarify",
+        requestId: "pick",
+        title: "Which branch?",
+        detail: "Which branch?",
+        questions: [{ id: "branch", prompt: "Which branch?", options: ["main", "release"] }],
+      },
+    }),
+  );
+  expect(screen.getByText("Which branch?").elements()).toHaveLength(1);
+  const custom = screen.getByRole("textbox", { name: "Custom answer" });
+  await custom.fill("hotfix");
+  await userEvent.keyboard("{Tab}");
+  await userEvent.keyboard("2");
+  await expect.element(custom).toHaveValue("");
+  await screen.getByRole("button", { name: "Submit answers" }).click();
+  expect(respond).toHaveBeenCalledWith(
+    expect.objectContaining({ requestId: "pick", answers: { branch: "release" } }),
+  );
+});
+
+it("refuses a foreign citation and retries a failed local page on the next click", async () => {
+  using spies = new DisposableStack();
+  const flow = setup(spies);
+  const notify = spies.use(vi.spyOn(toastManager, "add"));
+  const quote = (env: string) =>
+    serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make(env),
+      threadId: ThreadId.make("pa/hermes%3Amain/deep"),
+      messageId: MessageId.make("missing"),
+      text: "Saved reply",
+      start: 0,
+      end: 11,
+      prefix: "",
+      suffix: "",
+    });
+  flow.read
+    .mockResolvedValueOnce({
+      messages: [
+        {
+          id: "quoted",
+          rowKind: "message",
+          role: "user",
+          text: `${quote("elsewhere")} ${quote("pa-browser")}`,
+          timestamp: 1,
+        },
+      ],
+      nextCursor: "older",
+    })
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({
+      messages: [
+        { id: "missing", role: "assistant", rowKind: "message", text: "Saved reply", timestamp: 0 },
+      ],
+      nextCursor: null,
+    });
+  await using screen = await render(flow.view("deep"));
+  const links = screen.getByRole("link", { name: /Go to quoted response/ });
+  await links.first().click();
+  expect(notify).toHaveBeenLastCalledWith(
+    expect.objectContaining({ title: "Could not find the quoted message" }),
+  );
+  expect(flow.read).toHaveBeenCalledTimes(1);
+  notify.mockClear();
+  await links.last().click();
+  await expect.poll(() => notify.mock.calls.length).toBe(1);
+  expect(flow.read).toHaveBeenCalledTimes(2);
+  await links.last().click();
+  await vi.waitFor(() =>
+    expect(document.activeElement?.getAttribute("data-assistant-citation-source")).toBe("missing"),
+  );
+  expect(flow.read).toHaveBeenCalledTimes(3);
+  expect(notify).toHaveBeenCalledTimes(1);
 });

@@ -586,3 +586,52 @@ describe("createPaBotChat caching and 1-RTT open", () => {
     chat.dispose({ discardPending: true });
   });
 });
+
+it("opens a cited session past the first page even while its page is already loading", async () => {
+  const next = Promise.withResolvers<Awaited<ReturnType<PaBotChatClient["listSessions"]>>>();
+  const { api } = makeFakeClient({
+    listSessions: vi
+      .fn<PaBotChatClient["listSessions"]>()
+      .mockResolvedValueOnce({
+        primarySessionId: "s1",
+        sessions: [session("s1")],
+        nextCursor: "page-2",
+      })
+      .mockReturnValueOnce(next.promise),
+  });
+  const chat = createPaBotChat({ api, botId: "bot" });
+  await chat.setContext({
+    capabilities: CAPABILITIES,
+    canOperate: true,
+    connected: true,
+    unread: false,
+    primarySessionId: "s1",
+  });
+  const loading = chat.loadMoreSessions();
+  const target = chat.findSession("archive");
+  next.resolve({ primarySessionId: "s1", sessions: [session("archive")] });
+  await loading;
+  expect(await target).toEqual(session("archive"));
+  expect(api.listSessions).toHaveBeenCalledTimes(2);
+  chat.dispose();
+});
+
+it("keeps an oversized draft visible when sending or steering", async () => {
+  const { api } = makeFakeClient();
+  const chat = createPaBotChat({ api, botId: "bot" });
+  await chat.setContext({
+    capabilities: CAPABILITIES,
+    canOperate: true,
+    connected: true,
+    unread: false,
+    primarySessionId: "s1",
+  });
+  chat.setDraft("a".repeat(64_001));
+  expect(await chat.send()).toBe(false);
+  await chat.steer();
+  expect(paBotChatView(chat.getState()).draft).toHaveLength(64_001);
+  expect(paBotChatView(chat.getState()).liveTurn.error).toMatch(/too long/i);
+  expect(api.steerSession).not.toHaveBeenCalled();
+  expect(api.sendMessage).not.toHaveBeenCalled();
+  chat.dispose();
+});

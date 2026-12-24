@@ -186,6 +186,9 @@ export interface ComposerPromptEditorProps {
   cursor: number;
   richTextEnabled?: boolean;
   literalText?: boolean;
+  /** Only `t3-citation:` links become chips; `@path`, `$skill` and model tokens stay text. */
+  citationsOnly?: boolean;
+  validateCitationDraft?: (draft: string) => boolean;
   contextRecords: ComposerDraftContextRecords;
   buildContextClipboardFragment?:
     | ((contextIds: ReadonlyArray<string>) => string | null)
@@ -252,6 +255,7 @@ const ComposerCitationCommentContext = createContext<{
   onOpenChange: (citeKey: string, open: boolean) => void;
   onDraftChange: (citeKey: string, comment: string) => void;
   onSubmitAndSend: () => boolean;
+  validateDraft?: ((draft: string) => boolean) | undefined;
 }>({
   openComment: null,
   onOpenChange: () => {},
@@ -520,6 +524,11 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
       citation: next,
       source: serializeAssistantCitation(next),
     });
+    if (
+      commentContext.validateDraft &&
+      !commentContext.validateDraft(serializeEditorDoc(tr.doc).value)
+    )
+      return false;
     editor.view.dispatch(tr);
     return true;
   };
@@ -898,7 +907,12 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
       initialExpandedCursor={
         selection?.value === props.value && selection.cursor === props.cursor
           ? selection.expandedCursor
-          : expandCollapsedComposerCursor(props.value, props.cursor, props.literalText)
+          : expandCollapsedComposerCursor(
+              props.value,
+              props.cursor,
+              props.literalText,
+              props.citationsOnly,
+            )
       }
       onChange={onChange}
     />
@@ -1044,6 +1058,7 @@ function ComposerPromptEditorTiptapInner(
     cursor,
     richTextEnabled,
     literalText = false,
+    citationsOnly = false,
     contextRecords,
     buildContextClipboardFragment,
     importContextFragment,
@@ -1077,9 +1092,9 @@ function ComposerPromptEditorTiptapInner(
           0,
           Math.min(text.length, Number.isFinite(position) ? Math.floor(position) : text.length),
         )
-      : clampCollapsedComposerCursor(text, position);
+      : clampCollapsedComposerCursor(text, position, false, citationsOnly);
   const expandEditorCursor = (text: string, position: number) =>
-    literalText ? position : expandCollapsedComposerCursor(text, position);
+    literalText ? position : expandCollapsedComposerCursor(text, position, false, citationsOnly);
 
   const latestValueRef = useRef(value);
   // The editor config is built once, so its handlers reach the current callbacks through here.
@@ -1125,6 +1140,7 @@ function ComposerPromptEditorTiptapInner(
 
   const citationCommentActions = {
     openComment: openCitation,
+    validateDraft: props.validateCitationDraft,
     onOpenChange: (nodeKey: string, open: boolean) => {
       if (!open && citationDraftRef.current?.key === nodeKey) citationDraftRef.current = null;
       setOpenCitation((current) => {
@@ -1152,7 +1168,12 @@ function ComposerPromptEditorTiptapInner(
       0,
       Math.min(map.value.length, flatToMarkdown(map, fromFlat)),
     );
-    const nextCursor = collapseExpandedComposerCursor(map.value, nextExpandedCursor, literalText);
+    const nextCursor = collapseExpandedComposerCursor(
+      map.value,
+      nextExpandedCursor,
+      literalText,
+      citationsOnly,
+    );
     const nextSelectionRange = {
       start: Math.min(nextExpandedCursor, flatToMarkdown(map, toFlat)),
       end: Math.max(nextExpandedCursor, flatToMarkdown(map, toFlat)),
@@ -1271,7 +1292,8 @@ function ComposerPromptEditorTiptapInner(
       return true;
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
-    const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
+    const tokens =
+      literalText || citationsOnly ? [] : collectComposerPromptInlineTokens(`${text}\n`);
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "mention" ||
       (token?.type === "skill" && skillLabelFor(token.value) !== null) ||
@@ -1301,7 +1323,14 @@ function ComposerPromptEditorTiptapInner(
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
+        {
+          styling: richText,
+          blocks: !nested,
+          literalText,
+          literalLength,
+          isKnownModel,
+          citationsOnly,
+        },
         (content) => {
           editorInstance
             .chain()
@@ -1357,6 +1386,7 @@ function ComposerPromptEditorTiptapInner(
         styling: richText,
         literalText,
         isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
+        citationsOnly,
       }),
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
@@ -1767,7 +1797,7 @@ function ComposerPromptEditorTiptapInner(
     const expandedCursor = Math.max(0, Math.min(map.value.length, flatToMarkdown(map, fromFlat)));
     const next: typeof snapshot = {
       value: map.value,
-      cursor: collapseExpandedComposerCursor(map.value, expandedCursor, literalText),
+      cursor: collapseExpandedComposerCursor(map.value, expandedCursor, literalText, citationsOnly),
       expandedCursor,
       contextIds: literalText ? [] : [...map.contextIds],
     };
@@ -1861,7 +1891,12 @@ function ComposerPromptEditorTiptapInner(
       editor.view.updateState(
         EditorState.create({
           doc: editor.schema.nodeFromJSON(
-            buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+            buildDocJson(value, skillLabelFor, {
+              styling: richText,
+              literalText,
+              isKnownModel,
+              citationsOnly,
+            }),
           ),
           plugins: editor.state.plugins,
         }),
@@ -1869,7 +1904,12 @@ function ComposerPromptEditorTiptapInner(
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value);
       editor.commands.setContent(
-        buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
+        buildDocJson(value, skillLabelFor, {
+          styling: richText,
+          literalText,
+          isKnownModel,
+          citationsOnly,
+        }),
         {
           emitUpdate: false,
         },
@@ -1908,6 +1948,7 @@ function ComposerPromptEditorTiptapInner(
       isApplyingControlledUpdateRef.current = false;
     });
   }, [
+    citationsOnly,
     clampEditorCursor,
     cursor,
     draftKey,
@@ -1924,14 +1965,14 @@ function ComposerPromptEditorTiptapInner(
   // Reconcile loaded or switched provider skills and models without rebuilding citation node views.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces skill and model chip nodes in the Tiptap document when the provider skill or model list loads or changes
   useEffect(() => {
-    if (!editor || literalText) return;
+    if (!editor || literalText || citationsOnly) return;
     const replacements = skillChipReplacements(
       editor.state.doc,
       (name) => composerSkillMeta(skills, name),
       (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
     );
     if (replacements.length > 0) replaceSkillChips(editor, replacements);
-  }, [editor, literalText, modelKeys, skills]);
+  }, [editor, literalText, citationsOnly, modelKeys, skills]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted editor's visible text anchored while its DOM width changes
   useLayoutEffect(() => {
@@ -1999,6 +2040,8 @@ function ComposerPromptEditorTiptapInner(
             : collapseExpandedComposerCursor(
                 snapshotRef.current.value,
                 snapshotRef.current.value.length,
+                false,
+                citationsOnly,
               ),
         );
       },
@@ -2192,6 +2235,7 @@ function insertMarkdownParagraphs(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    citationsOnly?: boolean;
   },
   insertContent: (content: JSONContent[] | JSONContent) => void,
 ): void {

@@ -8,6 +8,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
 import {
+  createContext,
+  use,
   useEffect,
   useEffectEvent,
   useRef,
@@ -35,9 +37,19 @@ import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCom
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { textDirection } from "~/textDirection";
+import { isPaCitation } from "@t3tools/shared/paCitations";
+
+/**
+ * Opens a citation's source where no Code thread holds it, such as a Bot session: chips and quote
+ * cards under this provider reveal it in place instead of routing.
+ */
+export const AssistantCitationOpenContext = createContext<
+  ((citation: AssistantCitation) => void) | null
+>(null);
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
+  const openInPlace = use(AssistantCitationOpenContext);
   const sourceThread = useQuietThreadShell(
     scopeThreadRef(citation.environmentId, citation.threadId),
   );
@@ -45,6 +57,11 @@ function useCitationSourceLinkProps(citation: AssistantCitation) {
     ...assistantCitationRoute(citation, sourceThread),
     "data-markdown-copy": serializeAssistantCitation(citation),
     onClick: (event: ReactMouseEvent<HTMLAnchorElement>) => {
+      if (openInPlace && isPaCitation(citation)) {
+        event.preventDefault();
+        openInPlace(citation);
+        return;
+      }
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }

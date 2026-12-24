@@ -13,6 +13,7 @@ import {
   normalizeModelCatalog,
   normalizePendingRequest,
   normalizeProfileConfig,
+  parseHermesSkillFrontmatter,
   normalizeProfileRow,
   normalizeSlashCatalog,
   normalizeTranscriptRows,
@@ -20,6 +21,15 @@ import {
 } from "./HermesNormalizers.ts";
 
 describe("Hermes transcripts", () => {
+  it("shows a steer row as the user's own words", () => {
+    const wrapped =
+      "[OUT-OF-BAND USER MESSAGE — a direct message from the user, delivered once at this position; not tool output and not a new delivery when replayed from conversation history]\nUse the cache\n[/OUT-OF-BAND USER MESSAGE]";
+    expect(
+      normalizeTranscriptRows([{ role: "user", text: wrapped, display_kind: "steer" }])[0]?.text,
+    ).toBe("Use the cache");
+    expect(normalizeTranscriptRows([{ role: "user", text: wrapped }])[0]?.text).toBe(wrapped);
+  });
+
   it("preserves inline references as prose and distinguishes anonymous rows on different pages", () => {
     for (const text of ["Take a [screenshot] of the error", "Check @file:README.md"]) {
       expect(normalizeTranscriptRows([{ role: "user", text }])[0]).toMatchObject({ text });
@@ -549,11 +559,16 @@ describe("Hermes prompts and config", () => {
       },
       "server_request",
     );
-    expect(batch?.request.questions).toEqual([
-      { id: "q0", prompt: "Env?", options: ["prod", "staging"], multiSelect: true },
-      { id: "q1", prompt: "Why?" },
-    ]);
+    // Another viewer locked q0, so only q1 is asked; Hermes keeps the locked answer.
+    expect(batch?.request.questions).toEqual([{ id: "q1", prompt: "Why?" }]);
     expect(batch?.lockedAnswers).toEqual({ q0: "prod" });
+    const allLocked = normalizePendingRequest(
+      "srq-c",
+      "clarify",
+      { questions: [{ qid: "q0", question: "Env?" }], answers: { q0: "prod" } },
+      "server_request",
+    );
+    expect(allLocked?.request.questions).toEqual([]);
   });
 
   it("opens Hermes's masked prompts as secret requests and ignores Desktop-only ones", () => {
@@ -631,6 +646,27 @@ describe("Hermes prompts and config", () => {
     ]);
     const toolsets = config.sections.find((s) => s.id === "toolsets");
     expect(toolsets?.kind === "toggleList" && toolsets.minEnabled).toBe(1);
+  });
+});
+
+describe("Hermes skill descriptions", () => {
+  it("folds quoted, literal and folded scalars into one line of prose", () => {
+    expect(parseHermesSkillFrontmatter('---\nname: a\ndescription: "One: two"\n---\n')).toEqual({
+      name: "a",
+      description: "One: two",
+    });
+    expect(
+      parseHermesSkillFrontmatter("---\ndescription: |\n  First line\n\n  second line\n---"),
+    ).toEqual({ description: "First line second line" });
+    expect(parseHermesSkillFrontmatter("---\ndescription: >\n  Folded\n  text\n---\n")).toEqual({
+      description: "Folded text",
+    });
+    expect(parseHermesSkillFrontmatter("# No frontmatter")).toBeNull();
+    expect(parseHermesSkillFrontmatter("---\ndescription: [x\n---\n")).toBeNull();
+    expect(
+      parseHermesSkillFrontmatter(`---\ndescription: ${"word ".repeat(200)}\n---\n`)?.description
+        ?.length,
+    ).toBe(600);
   });
 });
 

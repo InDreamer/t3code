@@ -10,18 +10,34 @@ import {
   type PaWorkStep,
 } from "@t3tools/client-runtime/pa/timeline";
 import { liveThoughtLine } from "@t3tools/client-runtime/work-log/presentation";
-import type { EnvironmentId, PaAttachment, PaMessage, PaToolCategory } from "@t3tools/contracts";
+import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type AssistantCitation,
+  type EnvironmentId,
+  type MessageId,
+  type PaAttachment,
+  type PaMessage,
+  type PaToolCategory,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { T, useGT, useMessages } from "gt-react-native";
 import { createContext, use, memo, useEffect, useState } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 
+import { AssistantCitationSheet } from "../../components/AssistantCitationSheet";
+import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { Sheet } from "../../components/ui/Sheet";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { formatMessageTimestamp } from "../threads/messageTimestamp";
 import { assetImageSource } from "../../lib/assetImageSource";
+import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
@@ -76,11 +92,16 @@ function CopyButton(props: { readonly text: string; readonly label?: string }) {
   );
 }
 
-function PaMarkdown(props: { readonly text: string; readonly muted?: boolean }) {
+function PaMarkdown(props: {
+  readonly text: string;
+  readonly muted?: boolean;
+  readonly onCiteText?: ((text: string) => void) | undefined;
+}) {
   const styles = useMarkdownPreviewStyles();
   return (
     <SelectableMarkdownText
       markdown={props.text}
+      onCiteText={props.onCiteText}
       textStyle={
         props.muted
           ? { ...styles.nativeTextStyle, color: styles.nativeTextStyle.mutedColor }
@@ -176,14 +197,56 @@ function PaMessageAttachments(props: {
   );
 }
 
+/** A quoted Bot reply inside a sent message; a tap shows the quote and leads back to it. */
+function PaQuoteCard(props: {
+  readonly citation: AssistantCitation;
+  readonly onGoToMessage?: ((citation: AssistantCitation) => void) | undefined;
+}) {
+  const gt = useGT();
+  const [open, setOpen] = useState(false);
+  const { citation } = props;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt("Go to quoted response: {label}", { label: citation.text })}
+        onPress={() => setOpen(true)}
+        className="flex-row gap-2 rounded-xl bg-user-bubble-foreground/15 px-2.5 py-1.5 active:opacity-70"
+      >
+        <View className="w-0.5 rounded-full bg-user-bubble-foreground-muted" />
+        <Text
+          className="min-w-0 flex-1 text-sm text-user-bubble-foreground-muted"
+          numberOfLines={2}
+        >
+          {citation.text}
+        </Text>
+      </Pressable>
+      {citation.comment ? (
+        <Text selectable className="text-base text-user-bubble-foreground">
+          {citation.comment}
+        </Text>
+      ) : null}
+      {open ? (
+        <AssistantCitationSheet
+          citation={citation}
+          onClose={() => setOpen(false)}
+          onGoToMessage={props.onGoToMessage}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export const PaUserMessageRow = memo(function PaUserMessageRow(props: {
   readonly message: PaMessage;
   readonly environmentId: EnvironmentId;
+  readonly onOpenCitation?: ((citation: AssistantCitation) => void) | undefined;
 }) {
   const { message } = props;
   const [expanded, setExpanded] = useState(false);
   const text = message.text.trim();
   const collapsible = text.length > COLLAPSE_USER_MESSAGE_CHARS;
+  const citations = collectAssistantCitations(message.text);
   return (
     <View className="items-end gap-1 pb-4">
       {message.attachments?.length ? (
@@ -195,15 +258,31 @@ export const PaUserMessageRow = memo(function PaUserMessageRow(props: {
         </View>
       ) : null}
       {text ? (
-        <View className="max-w-[85%] rounded-2xl bg-user-bubble px-3.5 py-2.5">
-          <Text
-            selectable
-            className="text-base text-user-bubble-foreground"
-            numberOfLines={collapsible && !expanded ? 8 : undefined}
-          >
-            {message.text}
-          </Text>
-          {collapsible ? (
+        <View className="max-w-[85%] gap-1.5 rounded-2xl bg-user-bubble px-3.5 py-2.5">
+          {citations.length ? (
+            paMessageParts(message.text, citations).map((part) =>
+              part.kind === "quote" ? (
+                <PaQuoteCard
+                  key={part.start}
+                  citation={part.citation}
+                  onGoToMessage={props.onOpenCitation}
+                />
+              ) : (
+                <Text key={part.start} selectable className="text-base text-user-bubble-foreground">
+                  {part.text}
+                </Text>
+              ),
+            )
+          ) : (
+            <Text
+              selectable
+              className="text-base text-user-bubble-foreground"
+              numberOfLines={collapsible && !expanded ? 8 : undefined}
+            >
+              {message.text}
+            </Text>
+          )}
+          {collapsible && !citations.length ? (
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ expanded }}
@@ -225,6 +304,26 @@ export const PaUserMessageRow = memo(function PaUserMessageRow(props: {
   );
 });
 
+function paMessageParts(
+  text: string,
+  citations: ReturnType<typeof collectAssistantCitations>,
+): Array<
+  | { readonly kind: "text"; readonly start: number; readonly text: string }
+  | { readonly kind: "quote"; readonly start: number; readonly citation: AssistantCitation }
+> {
+  const parts: ReturnType<typeof paMessageParts> = [];
+  let cursor = 0;
+  for (const match of citations) {
+    const before = text.slice(cursor, match.start).trim();
+    if (before) parts.push({ kind: "text", start: cursor, text: before });
+    parts.push({ kind: "quote", start: match.start, citation: match.citation });
+    cursor = match.end;
+  }
+  const after = text.slice(cursor).trim();
+  if (after) parts.push({ kind: "text", start: cursor, text: after });
+  return parts;
+}
+
 export const PaAssistantMessageRow = memo(function PaAssistantMessageRow(props: {
   readonly text: string;
   readonly timestamp?: number | null;
@@ -233,10 +332,79 @@ export const PaAssistantMessageRow = memo(function PaAssistantMessageRow(props: 
   readonly commentary?: boolean;
   readonly compactBottom?: boolean;
   readonly truncated?: boolean;
+  /** A stored reply's place in its session; streaming text has no stable id to quote yet. */
+  readonly citationSource?:
+    | {
+        readonly environmentId: EnvironmentId;
+        readonly threadId: ThreadId;
+        readonly messageId: MessageId;
+      }
+    | undefined;
+  readonly onCite?: ((citation: AssistantCitation) => void) | undefined;
 }) {
+  const gt = useGT();
+  const [choices, setChoices] = useState<ReturnType<
+    typeof collectMobileAssistantTextSelectors
+  > | null>(null);
+  const { citationSource, onCite } = props;
+  const cite = (selector: (typeof choices & {})[number]["selector"]) => {
+    if (!citationSource || !onCite) return;
+    setChoices(null);
+    onCite({ version: 1, ...citationSource, ...selector });
+  };
+  const citeText =
+    citationSource && onCite
+      ? (text: string) => {
+          if (!text.trim()) return;
+          if (text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH) {
+            Dialog.alert(
+              gt("Quote is too long"),
+              gt("Select up to {max} characters to cite.", {
+                max: ASSISTANT_CITATION_MAX_TEXT_LENGTH.toLocaleString(),
+              }),
+            );
+            return;
+          }
+          // The selection carries no segment, so search every one, `<details>` bodies included.
+          const selectors = collectMobileAssistantTextSelectors(props.text, null, text);
+          if (selectors.length === 0) {
+            Dialog.alert(
+              gt("Unable to locate quote"),
+              gt("Select more surrounding text to cite its source accurately."),
+            );
+            return;
+          }
+          if (selectors.length === 1) cite(selectors[0]!.selector);
+          else setChoices(selectors);
+        }
+      : undefined;
   return (
     <View className={props.compactBottom ? "px-1 pb-2" : "px-1 pb-4"}>
-      <PaMarkdown text={props.text} muted={props.commentary} />
+      <PaMarkdown text={props.text} muted={props.commentary} onCiteText={citeText} />
+      {choices?.length ? (
+        <Sheet title={gt("Choose quote source")} onClose={() => setChoices(null)}>
+          <ScrollView
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={{ padding: 20 }}
+          >
+            <ListSection
+              title={gt("This text appears more than once. Choose the passage you selected.")}
+            >
+              {choices.map((choice) => (
+                <ListActionRow
+                  key={choice.selector.start}
+                  label={gt("Occurrence {index} of {count}", {
+                    index: choice.index + 1,
+                    count: choice.count,
+                  })}
+                  description={`${choice.selector.prefix}${choice.selector.text}${choice.selector.suffix}`}
+                  onPress={() => cite(choice.selector)}
+                />
+              ))}
+            </ListSection>
+          </ScrollView>
+        </Sheet>
+      ) : null}
       {props.truncated ? (
         <Text className="mt-1 text-2xs text-foreground-tertiary">
           <T>Message shortened: only its beginning is shown.</T>

@@ -23,6 +23,7 @@ import {
   type PaSendResult,
   type PaSteerSessionResult,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import type { PaStore } from "../../PaStore.ts";
 import { isPaInputRefusal, latestTranscriptReply } from "../../types.ts";
@@ -71,7 +72,9 @@ import {
   normalizeHermesUsage,
   normalizeModelCatalog,
   normalizePendingRequest,
+  hermesCatalogSkillDescriptions,
   normalizeProfileConfig,
+  parseHermesSkillFrontmatter,
   normalizeProfileRow,
   normalizeSlashCatalog,
   normalizeTranscriptRows,
@@ -312,6 +315,86 @@ function assertSession(profile: string, sessionId: string): void {
   }
 }
 
+const SKILL_SCAN_MAX_DEPTH = 4;
+const SKILL_SCAN_MAX_FILES = 2_000;
+const SKILL_HEADER_BYTES = 16_384;
+const SKILL_FILES_TTL_MS = 10_000;
+
+function hermesInstallationRoot(): string {
+  const home = process.env.HERMES_HOME?.trim();
+  if (home) {
+    const parent = NodePath.dirname(NodePath.resolve(home));
+    return NodePath.basename(parent) === "profiles" ? NodePath.dirname(parent) : home;
+  }
+  const localAppData = process.env.LOCALAPPDATA?.trim();
+  return HostProcess.Platform.defaultValue() === "win32" && localAppData
+    ? NodePath.join(localAppData, "hermes")
+    : NodePath.join(NodeOS.homedir(), ".hermes");
+}
+
+async function readFileHead(path: string, bytes: number): Promise<string> {
+  const handle = await NodeFSP.open(path, "r");
+  try {
+    const buffer = Buffer.alloc(bytes);
+    const { bytesRead } = await handle.read(buffer, 0, bytes, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Hermes's `SKILL_SUPPORT_DIRS`: a skill's own files, never further skills. */
+const SKILL_SUPPORT_DIRS = new Set(["references", "templates", "assets", "scripts"]);
+const SKILL_SKIPPED_DIRS = new Set(["node_modules", "venv", "site-packages", "__pycache__"]);
+
+interface HermesSkillFiles {
+  /** By the skill's frontmatter name and its folder. */
+  readonly descriptions: Map<string, string>;
+  /** The top-level category folder (`skills/<category>/<skill>/SKILL.md`), keyed the same way. */
+  readonly categories: Map<string, string>;
+}
+
+/**
+ * Each `SKILL.md` under a profile's skills directory, walked like Hermes's own index: symlinked
+ * folders are followed once each, and a skill's own folder can hold nested skills.
+ */
+async function readHermesSkillFiles(skillsDir: string): Promise<HermesSkillFiles> {
+  const descriptions = new Map<string, string>();
+  const categories = new Map<string, string>();
+  const visited = new Set<string>();
+  let files = 0;
+  const visit = async (dir: string, parts: ReadonlyArray<string>): Promise<void> => {
+    const real = await NodeFSP.realpath(dir).catch(() => null);
+    if (real === null || visited.has(real)) return;
+    visited.add(real);
+    const entries = await NodeFSP.readdir(dir, { withFileTypes: true }).catch(() => []);
+    const isSkill = entries.some((entry) => !entry.isDirectory() && entry.name === "SKILL.md");
+    if (isSkill && files++ < SKILL_SCAN_MAX_FILES) {
+      const head = await readFileHead(NodePath.join(dir, "SKILL.md"), SKILL_HEADER_BYTES).catch(
+        () => null,
+      );
+      const frontmatter = head === null ? null : parseHermesSkillFrontmatter(head);
+      const category = parts.length >= 2 ? parts[0] : undefined;
+      for (const key of [frontmatter?.name, NodePath.basename(dir)]) {
+        if (!key) continue;
+        if (frontmatter?.description && !descriptions.has(key)) {
+          descriptions.set(key, frontmatter.description);
+        }
+        if (category && !categories.has(key)) categories.set(key, category);
+      }
+    }
+    if (parts.length >= SKILL_SCAN_MAX_DEPTH || files >= SKILL_SCAN_MAX_FILES) return;
+    for (const entry of entries) {
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (entry.name.startsWith(".") || SKILL_SKIPPED_DIRS.has(entry.name)) continue;
+      if (isSkill && SKILL_SUPPORT_DIRS.has(entry.name)) continue;
+      await visit(NodePath.join(dir, entry.name), [...parts, entry.name]);
+    }
+  };
+  await visit(skillsDir, []);
+  return { descriptions, categories };
+}
+
 function assertProfile(profile: string): void {
   if (!isValidHermesProfile(profile)) throw invalid(`Invalid profile "${profile}"`);
 }
@@ -367,6 +450,7 @@ export class HermesPaAdapter implements PaEngineInstance {
 
   private readonly store: PaStore | undefined;
   private readonly pool: HermesConnectionPool;
+  private readonly hermesHome: string;
   private readonly sessionStates = new Map<string, TrackedSessionState>();
   private readonly rosterReplies = new Map<
     string,
@@ -387,6 +471,10 @@ export class HermesPaAdapter implements PaEngineInstance {
   private readonly answering = new Map<string, symbol>();
   /** A rename receipt belongs to its selected row, including a compressed segment. */
   private readonly renameAttempts = new Map<string, RenameAttempt>();
+  private readonly skillFiles = new Map<
+    string,
+    { readonly at: number; readonly files: Promise<HermesSkillFiles> }
+  >();
   private versionCache: string | null = null;
   private versionProbe: Promise<void> | null = null;
 
@@ -394,14 +482,37 @@ export class HermesPaAdapter implements PaEngineInstance {
     readonly instanceId?: string;
     readonly pool?: HermesConnectionPool;
     readonly store?: PaStore;
+    /** Hermes's root, holding `skills/` and `profiles/<name>/skills/`. */
+    readonly hermesHome?: string;
   }) {
     this.instanceId = options?.instanceId ?? "hermes";
     this.store = options?.store;
     this.pool = options?.pool ?? new HermesConnectionPool();
+    this.hermesHome = options?.hermesHome ?? hermesInstallationRoot();
+  }
+
+  private skillsDir(profile: string): string {
+    return profile === "default"
+      ? NodePath.join(this.hermesHome, "skills")
+      : NodePath.join(this.hermesHome, "profiles", profile, "skills");
+  }
+
+  /** A config save reads before and after; one scan serves both. */
+  private readSkillFiles(profile: string): Promise<HermesSkillFiles> {
+    const now = Date.now();
+    const cached = this.skillFiles.get(profile);
+    if (cached && now - cached.at < SKILL_FILES_TTL_MS) return cached.files;
+    const files = readHermesSkillFiles(this.skillsDir(profile)).catch((): HermesSkillFiles => ({
+      descriptions: new Map(),
+      categories: new Map(),
+    }));
+    this.skillFiles.set(profile, { at: now, files });
+    return files;
   }
 
   dispose = (): void => {
     this.answering.clear();
+    this.skillFiles.clear();
     this.renameAttempts.clear();
     this.slashRuns.clear();
     this.stagedInputs.clear();
@@ -1528,14 +1639,9 @@ export class HermesPaAdapter implements PaEngineInstance {
           value: encodeSecretAnswer(tracked.method, request, input),
         });
       } else {
-        const locked = tracked.lockedAnswers ?? {};
-        const answers: Record<string, string> = {};
-        for (const question of questions) {
-          const provided = encodeClarifyAnswer(input.answers?.[question.id]);
-          // Omit untouched questions another viewer already locked: `clarify_batch.py`
-          // overlays the submitted map onto the locked one, so "" would wipe their answer.
-          if (provided !== "" || !(question.id in locked)) answers[question.id] = provided;
-        }
+        const answers = Object.fromEntries(
+          questions.map(({ id }) => [id, encodeClarifyAnswer(input.answers?.[id])]),
+        );
         conn.respondServerRequest(input.requestId, { answers });
       }
       return "resolved";
@@ -2053,7 +2159,7 @@ export class HermesPaAdapter implements PaEngineInstance {
       this.pool.getConnection(profile),
     ]);
     // A profile-bound gateway ticket answers `profile_mismatch` for another profile's skills.
-    const [description, catalog] = await Promise.all([
+    const [description, catalog, commands, files] = await Promise.all([
       defaultConn.call<HermesProfileDescription>("profiles.describe", { name: profile }),
       profileConn
         .call<{ skills?: Record<string, ReadonlyArray<string>> }>("skills.manage", {
@@ -2061,8 +2167,19 @@ export class HermesPaAdapter implements PaEngineInstance {
           profile,
         })
         .catch(() => ({ skills: {} })),
+      // Lists only enabled skills; each SKILL.md still describes the disabled ones.
+      profileConn.call<unknown>("commands.catalog", { profile }).catch(() => null),
+      this.readSkillFiles(profile),
     ]);
-    return normalizeProfileConfig(description, catalog.skills ?? {});
+    const skillDescriptions = new Map(files.descriptions);
+    for (const [name, text] of hermesCatalogSkillDescriptions(commands))
+      skillDescriptions.set(name, text);
+    return normalizeProfileConfig(
+      description,
+      catalog.skills ?? {},
+      skillDescriptions,
+      files.categories,
+    );
   }
 
   readonly schedules = {

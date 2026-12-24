@@ -43,6 +43,7 @@ import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useMountedRef } from "../../lib/useMountedRef";
@@ -58,6 +59,7 @@ import {
 } from "./paApi";
 import { paBotKey, type PaBotParams } from "./paBotParams";
 import { patchPaBot, refreshPaRoster, usePaBot } from "./paRosterStore";
+import { PaModelSettingsTab } from "./PaModelSheet";
 import { bumpPaBotSettingsIfActive } from "./usePaBotChat";
 
 type SettingsTab = "profile" | "model" | "toggles" | "schedules";
@@ -69,6 +71,64 @@ function FieldLabel(props: { readonly children: string; readonly detail?: string
     <Text className="px-1 text-xs font-t3-medium text-foreground-muted">
       {props.detail ? `${props.children} · ${props.detail}` : props.children}
     </Text>
+  );
+}
+
+type PaToggleItem = Extract<PaConfigSection, { kind: "toggleList" }>["items"][number];
+
+/** The text opens the full description in place; the switch only toggles. */
+function PaToggleItemRow(props: {
+  readonly item: PaToggleItem;
+  readonly value: boolean;
+  readonly onValueChange: (value: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const { item } = props;
+  const description = item.description?.trim() || undefined;
+  const text = (
+    <View className="min-w-0 flex-1 gap-1">
+      <View className="flex-row flex-wrap items-center gap-1.5">
+        <Text textRole="body" className="shrink text-foreground">
+          {item.label}
+        </Text>
+        {item.group ? (
+          <View className="rounded-md bg-subtle px-1.5 py-0.5">
+            <Text className="text-2xs font-t3-medium text-foreground-muted">{item.group}</Text>
+          </View>
+        ) : null}
+      </View>
+      {description ? (
+        <Text
+          textRole="footnote"
+          className="text-foreground-muted"
+          numberOfLines={open ? undefined : 2}
+        >
+          {description}
+        </Text>
+      ) : null}
+    </View>
+  );
+  return (
+    <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+      {description ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          onPress={() => setOpen((value) => !value)}
+          className="min-w-0 flex-1 active:opacity-70"
+        >
+          {text}
+        </Pressable>
+      ) : (
+        text
+      )}
+      <ThemedSwitch
+        accessibilityLabel={item.label}
+        value={props.value}
+        onValueChange={props.onValueChange}
+        style={{ alignSelf: "center" }}
+      />
+    </View>
   );
 }
 
@@ -132,10 +192,9 @@ function ToggleListSection(props: {
           </Text>
         ) : (
           slice.items.map((item) => (
-            <ListToggleRow
+            <PaToggleItemRow
               key={item.id}
-              label={item.label}
-              {...(item.description ? { description: item.description } : {})}
+              item={item}
               value={enabled.has(item.id)}
               onValueChange={(on) =>
                 props.onChange(
@@ -507,7 +566,6 @@ function PaBotSettings(props: {
   const [config, setConfig] = useState<PaBotConfig | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PaConfigSectionValue>>({});
   const [schedules, setSchedules] = useState<ReadonlyArray<PaSchedule> | null>(null);
-  const [savedScheduleSpec, setSavedScheduleSpec] = useState(EMPTY_SCHEDULE.spec);
   const [scheduleDraft, setScheduleDraft] = useState(EMPTY_SCHEDULE);
   const [scheduleBusy, setScheduleBusy] = useState(false);
 
@@ -569,12 +627,6 @@ function PaBotSettings(props: {
   const changedSections = changedPaConfigSections(sections, drafts);
   const settingsDirty =
     (canEditMeta && Object.keys(metaPatch).length > 0) || changedSections.length > 0;
-  const scheduleDirty =
-    scheduleDraft.name !== "" ||
-    scheduleDraft.prompt !== "" ||
-    scheduleDraft.deliver !== "" ||
-    scheduleDraft.spec !== savedScheduleSpec;
-  const dirty = settingsDirty || scheduleDirty;
 
   const saved = () => {
     void refreshPaRoster(environmentId);
@@ -638,7 +690,6 @@ function PaBotSettings(props: {
       (next) => {
         if (!mounted.current) return false;
         setSchedules(next);
-        if (input.action === "add") setSavedScheduleSpec(scheduleDraft.spec);
         return true;
       },
       (cause: unknown) => {
@@ -829,37 +880,8 @@ function PaBotSettings(props: {
               })}
             </View>
           ) : null}
-          {!loading && activeTab === "model" ? (
-            <View className="gap-3">
-              <Text className="text-sm text-foreground-muted">
-                {bot.model
-                  ? gt("This bot uses {model}.", { model: bot.model })
-                  : gt("This bot uses its engine's default model.")}
-              </Text>
-              <Button
-                tone="secondary"
-                icon="brain"
-                label={gt("Change model")}
-                onPress={() =>
-                  navigation.navigate("PaModel", {
-                    fromSettings: dirty ? "keepDrafts" : "close",
-                    ...(dirty
-                      ? {
-                          draftTab: scheduleDirty
-                            ? "schedules"
-                            : Object.keys(metaPatch).length ||
-                                changedSections.some((section) => section.kind !== "toggleList")
-                              ? ("profile" as const)
-                              : ("toggles" as const),
-                        }
-                      : {}),
-                    environmentId,
-                    botId: bot.botId,
-                    ...(bot.primarySessionId ? { sessionId: bot.primarySessionId } : {}),
-                  })
-                }
-              />
-            </View>
+          {activeTab === "model" ? (
+            <PaModelSettingsTab environmentId={environmentId} botId={bot.botId} />
           ) : null}
           {!loading && activeTab === "toggles" ? (
             <View className="gap-6">

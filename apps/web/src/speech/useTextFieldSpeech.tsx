@@ -17,7 +17,13 @@ export function useTextFieldSpeech(input: {
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
   readonly text: string;
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
+  /** The textarea, or a rich editor's root together with `selection`. */
+  readonly textareaRef: RefObject<HTMLElement | null>;
+  /** A field that is not a textarea reads and restores its own caret. */
+  readonly selection?: {
+    readonly read: () => { readonly start: number; readonly end: number };
+    readonly restore: (text: string, selection: { start: number; end: number }) => void;
+  };
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
   readonly label?: string | null | undefined;
@@ -38,7 +44,10 @@ export function useTextFieldSpeech(input: {
     label: input.label,
     offerSetup: input.offerSetup ?? false,
     readDraft: () => {
-      const field = latest.current.textareaRef.current;
+      const custom = latest.current.selection;
+      if (custom) return { text: latest.current.text, selection: custom.read() };
+      const element = latest.current.textareaRef.current;
+      const field = element instanceof HTMLTextAreaElement ? element : null;
       const cursor = field?.selectionStart ?? latest.current.text.length;
       return {
         text: field?.value ?? latest.current.text,
@@ -47,9 +56,14 @@ export function useTextFieldSpeech(input: {
     },
     commitDraft: (text, selection) => {
       latest.current.onTextChange(text);
+      const custom = latest.current.selection;
+      if (custom) {
+        custom.restore(text, selection);
+        return;
+      }
       window.requestAnimationFrame(() => {
         const field = latest.current.textareaRef.current;
-        if (!field) return;
+        if (!(field instanceof HTMLTextAreaElement)) return;
         field.focus({ preventScroll: true });
         field.setSelectionRange(selection.start, selection.end);
       });

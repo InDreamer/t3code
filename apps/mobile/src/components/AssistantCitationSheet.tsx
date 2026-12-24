@@ -1,5 +1,6 @@
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { isPaCitation } from "@t3tools/shared/paCitations";
 import { useState } from "react";
 import { T, useGT } from "gt-react-native";
 import { Platform, ScrollView, TextInput, View } from "react-native";
@@ -34,6 +35,8 @@ export function AssistantCitationSheet(props: {
   readonly onRemove?: () => void;
   readonly onCommentChange?: (comment: string) => void;
   readonly canChangeComment?: (comment: string) => boolean;
+  /** Opens the source where no Code thread holds it, such as a Bot session. */
+  readonly onGoToMessage?: ((citation: AssistantCitation) => void) | undefined;
 }) {
   const gt = useGT();
   const openLinkedThread = useOpenLinkedThread();
@@ -107,6 +110,10 @@ export function AssistantCitationSheet(props: {
             onPress={() => {
               if (commentTooLong) return;
               close();
+              if (props.onGoToMessage && isPaCitation(citation)) {
+                props.onGoToMessage(citation);
+                return;
+              }
               requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
               openLinkedThread(citation);
             }}

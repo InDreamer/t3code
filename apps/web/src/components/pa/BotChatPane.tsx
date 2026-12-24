@@ -1,17 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  paBotChatView,
-  type PaClarifyAnswers,
-  type PaSecretAnswer,
-} from "@t3tools/client-runtime/pa/bot-chat";
+import { paBotChatView, type PaSecretAnswer } from "@t3tools/client-runtime/pa/bot-chat";
 import { paLiveTurnScrollSignature, selectPaQuickCommands } from "@t3tools/client-runtime/pa/chat";
 import {
   formatPaSessionSource,
   summarizePaLiveActivity,
 } from "@t3tools/client-runtime/pa/presentation";
 import { parsePaClientSlashAction } from "@t3tools/client-runtime/pa/slash";
+import { paCitationThreadId, parsePaCitationThreadId } from "@t3tools/shared/paCitations";
 import {
   AuthOrchestrationReadScope,
+  ThreadId,
+  type AssistantCitation,
   type PaBotSummary,
   type PaCapabilities,
   type PaSlashCommand,
@@ -32,6 +31,8 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { useEnvironmentScopeDenied } from "../../state/session";
+import { AssistantCitationOpenContext } from "../chat/AssistantCitationChip";
+import { AssistantSelectionToolbar } from "../chat/AssistantSelectionToolbar";
 import { ScrollToEndButton } from "../chat/TimelineOverlays";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -44,9 +45,10 @@ import {
   paSendPermissionAtom,
   paUpdateMetaPermissionAtom,
 } from "./paApi";
-import { PaComposer } from "./PaComposer";
+import { findPaCitationSource, revealPaCitation } from "./paCitationReveal";
+import { PaComposer, type PaComposerCite } from "./PaComposer";
 import { PaSessionPicker } from "./PaSessionPicker";
-import { PaContextUsageButton, PaQueueBar, PaTodoProgressBar } from "./PaSessionStatus";
+import { PaQueueBar, PaTodoProgressBar } from "./PaSessionStatus";
 import {
   PaAssistantMessageRow,
   PaCompactionRow,
@@ -59,6 +61,8 @@ import { usePaBotChat } from "./usePaBotChat";
 
 const NO_SLASH_COMMANDS: ReadonlyArray<PaSlashCommand> = [];
 const SCROLL_NEAR_BOTTOM_PX = 96;
+/** How many older pages a citation jump loads before giving up on finding its message. */
+const CITATION_JUMP_MAX_PAGES = 20;
 
 export function BotChatPane({
   bot,
@@ -133,6 +137,14 @@ export function BotChatPane({
   const quickCommands = selectPaQuickCommands(slashCommands);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  // The selection toolbar subscribes to the viewport element, so it lives in state.
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  const citeRef = useRef<PaComposerCite | null>(null);
+  const citationJumpRef = useRef<{
+    readonly citation: AssistantCitation;
+    readonly sessionId: string;
+    readonly pagesLeft: number;
+  } | null>(null);
   const composerOverlayRef = useRef<HTMLDivElement | null>(null);
   const [composerHeight, setComposerHeight] = useState(116);
   const keyboardOpen = useSoftwareKeyboardOpen();
@@ -258,6 +270,14 @@ export function BotChatPane({
     if (keyboardOpen && el && isNearBottomRef.current) el.scrollTop = el.scrollHeight;
   }, [keyboardOpen]);
 
+  const citationThreadRef =
+    environmentId && activeSessionId
+      ? {
+          environmentId,
+          threadId: ThreadId.make(paCitationThreadId(bot.botId, activeSessionId)),
+        }
+      : null;
+
   const formatSourceLabel = (source: string): string => formatPaSessionSource(source, m);
 
   const loadOlderMessages = async () => {
@@ -281,6 +301,69 @@ export function BotChatPane({
       const latestFirstId = paBotChatView(chat.getState()).transcript.messages[0]?.id;
       if (latestFirstId === anchorId) pendingPrependRef.current = null;
     }
+  };
+
+  /** Reveals a pending citation's message once its row is in the DOM, reading older pages first. */
+  const advanceCitationJump = () => {
+    const jump = citationJumpRef.current;
+    if (!jump) return;
+    if (jump.sessionId !== activeSessionId) {
+      if (!state.sessions.some((session) => session.sessionId === jump.sessionId)) {
+        citationJumpRef.current = null;
+      }
+      return;
+    }
+    if (view.loadingMessages || olderForSession?.loading) return;
+    const el = scrollContainerRef.current;
+    const source = el ? findPaCitationSource(el, jump.citation) : null;
+    if (source) {
+      citationJumpRef.current = null;
+      isNearBottomRef.current = false;
+      if (!revealPaCitation(source, jump.citation)) {
+        toastManager.add({
+          type: "warning",
+          title: gt("The quoted text has changed"),
+          description: gt("Showing the source message. The saved quote is unchanged."),
+        });
+      }
+      return;
+    }
+    const pageFailed = jump.pagesLeft < CITATION_JUMP_MAX_PAGES && olderForSession?.error;
+    if (transcript.olderCursor && jump.pagesLeft > 0 && !pageFailed) {
+      citationJumpRef.current = { ...jump, pagesLeft: jump.pagesLeft - 1 };
+      void loadOlderMessages();
+      return;
+    }
+    citationJumpRef.current = null;
+    toastManager.add({ type: "warning", title: gt("Could not find the quoted message") });
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a citation jump waits for its message's row to reach the DOM after each page or session load
+  useLayoutEffect(advanceCitationJump);
+
+  const openCitation = async (citation: AssistantCitation) => {
+    const target = parsePaCitationThreadId(citation.threadId);
+    const sameBot =
+      target !== null && target.botId === bot.botId && citation.environmentId === environmentId;
+    // The session may sit past the conversations loaded so far.
+    const session =
+      sameBot && target.sessionId !== activeSessionId
+        ? await chat.findSession(target.sessionId)
+        : undefined;
+    if (!sameBot || (target.sessionId !== activeSessionId && !session)) {
+      toastManager.add({
+        type: "warning",
+        title: gt("Could not find the quoted message"),
+        description: gt("It belongs to a conversation this Bot no longer lists."),
+      });
+      return;
+    }
+    citationJumpRef.current = {
+      citation,
+      sessionId: target.sessionId,
+      pagesLeft: CITATION_JUMP_MAX_PAGES,
+    };
+    if (session) chat.selectSession(session);
+    else advanceCitationJump();
   };
 
   const handleViewportScroll = () => {
@@ -344,315 +427,337 @@ export function BotChatPane({
   const scrollToEndSummary = summarizePaLiveActivity(liveTurn, m);
 
   return (
-    <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-      <WorkspacePageHeader
-        electron={isElectron}
-        className="justify-between gap-2 border-b border-border/60"
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <BotAvatar
-            color={bot.avatarColor}
-            shape={bot.avatarShape}
-            size="sm"
-            online={bot.online && connected}
-            running={running}
-            visible={!covered}
-            awaiting={openRequests.length > 0}
-            starred={bot.isDefault}
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate text-sm font-semibold">{bot.name}</span>
-              <Badge variant="secondary" size="sm" className="hidden sm:inline-flex">
-                {bot.engineLabel}
-              </Badge>
-            </div>
-            <div className="flex items-center gap-1.5 truncate text-2xs text-muted-foreground">
-              <span
-                className={cn(
-                  "inline-block size-1.5 rounded-full",
-                  running
-                    ? "bg-warning"
-                    : bot.online && connected
-                      ? "bg-success"
-                      : "bg-muted-foreground/40",
-                )}
-              />
-              <span className="truncate">
-                {openRequests.length
-                  ? gt("Waiting for input")
-                  : running
-                    ? liveTurn.statusText || gt("Working…")
-                    : bot.model || bot.agentRef}
-              </span>
+    <AssistantCitationOpenContext value={(citation) => void openCitation(citation)}>
+      <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
+        <WorkspacePageHeader
+          electron={isElectron}
+          className="justify-between gap-2 border-b border-border/60"
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            <BotAvatar
+              color={bot.avatarColor}
+              shape={bot.avatarShape}
+              size="sm"
+              online={bot.online && connected}
+              running={running}
+              visible={!covered}
+              awaiting={openRequests.length > 0}
+              starred={bot.isDefault}
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-semibold">{bot.name}</span>
+                <Badge variant="secondary" size="sm" className="hidden sm:inline-flex">
+                  {bot.engineLabel}
+                </Badge>
+              </div>
+              <div className="flex items-center gap-1.5 truncate text-2xs text-muted-foreground">
+                <span
+                  className={cn(
+                    "inline-block size-1.5 rounded-full",
+                    running
+                      ? "bg-warning"
+                      : bot.online && connected
+                        ? "bg-success"
+                        : "bg-muted-foreground/40",
+                  )}
+                />
+                <span className="truncate">
+                  {openRequests.length
+                    ? gt("Waiting for input")
+                    : running
+                      ? liveTurn.statusText || gt("Working…")
+                      : bot.model || bot.agentRef}
+                </span>
+              </div>
             </div>
           </div>
-        </div>
 
-        <div className="flex shrink-0 items-center gap-1">
-          <PaContextUsageButton usage={liveTurn.usage} />
-          <PaSessionPicker
-            botId={bot.botId}
-            open={sessionsOpen}
-            onOpenChange={setSessionsOpen}
-            triggerLabel={
-              activeSession
-                ? activeSession.isPrimary
-                  ? gt("Primary conversation")
-                  : formatSourceLabel(activeSession.source)
-                : gt("Session")
-            }
-            sessions={state.sessions}
-            hasMoreSessions={state.sessionsCursor !== null}
-            loadingMoreSessions={state.loadingMoreSessions}
-            activeSessionId={activeSessionId}
-            canCreateSession={canCreateSession}
-            canRenameSession={canRenameSession}
-            formatSourceLabel={formatSourceLabel}
-            onSelectSession={(session) => {
-              setSessionsOpen(false);
-              chat.selectSession(session);
-            }}
-            onCreateSession={() => {
-              setSessionsOpen(false);
-              void chat.createSession();
-            }}
-            onLoadMoreSessions={() => void chat.loadMoreSessions()}
-            onSessionRenamed={(sessionId, title) => chat.patchSession(sessionId, { title })}
-            onError={(message) => chat.setError(message)}
-          />
-
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            className="size-8"
-            aria-label={gt("Bot settings")}
-            onClick={onOpenSettings}
-          >
-            <Settings2Icon className="size-4" />
-          </Button>
-        </div>
-      </WorkspacePageHeader>
-
-      {/* The safe-area padding clears a landscape notch; the absolute composer lane adds its own. */}
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col pl-safe pr-safe">
-        <div
-          ref={scrollContainerRef}
-          onScroll={handleViewportScroll}
-          onTouchMove={dismissSoftwareKeyboard}
-          onClick={handleTimelineClick}
-          className="scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3 pt-4 sm:px-8"
-        >
-          <div className="chat-content-lane flex flex-col">
-            {loadingChat ? (
-              <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
-                <Loader2Icon className="mr-2 size-4 animate-spin" />
-                <T>Loading conversation…</T>
-              </div>
-            ) : null}
-
-            {view.readDenied ? (
-              <div className="flex flex-col items-center justify-center py-12 text-center text-sm text-muted-foreground">
-                {gt("Could not load messages")}
-              </div>
-            ) : null}
-
-            {!view.readDenied && !loadingChat && timelineItems.length === 0 && !hasLiveTurn ? (
-              <div
-                className={cn(
-                  "flex flex-col items-center justify-center text-center",
-                  // Keeps the Bot in view above an open keyboard.
-                  keyboardOpen ? "gap-2 py-4" : "gap-3 py-16",
-                )}
-              >
-                <BotAvatar
-                  color={bot.avatarColor}
-                  shape={bot.avatarShape}
-                  size={keyboardOpen ? "md" : "lg"}
-                  online={bot.online && connected}
-                  running={running}
-                  visible={!covered}
-                  awaiting={openRequests.length > 0}
-                  starred={bot.isDefault}
-                />
-                <div className="space-y-1">
-                  <div className="text-base font-semibold">{bot.name}</div>
-                  <p className="max-w-xs text-xs text-muted-foreground">
-                    {bot.description ||
-                      (slashCommands.length > 0
-                        ? gt("Start chatting or type / to use {engine} commands.", {
-                            engine: bot.engineLabel,
-                          })
-                        : gt("Start chatting."))}
-                  </p>
-                </div>
-                <div className="flex flex-wrap justify-center gap-1.5 pt-1">
-                  {quickCommands.map((cmd) => (
-                    <button
-                      key={cmd}
-                      type="button"
-                      disabled={!canOperate}
-                      onClick={() => void chat.send(cmd)}
-                      className="rounded-full border border-border/70 bg-muted/40 px-3 py-1 font-mono text-xs text-muted-foreground transition-colors enabled:hover:bg-muted enabled:hover:text-foreground disabled:opacity-50"
-                    >
-                      {cmd}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {!view.readDenied &&
-            !view.loadingMessages &&
-            (transcript.olderCursor !== null || olderForSession?.error) ? (
-              <div className="flex flex-col gap-1.5 pb-2">
-                {transcript.olderCursor !== null ? (
-                  <button
-                    type="button"
-                    disabled={olderForSession?.loading === true}
-                    onClick={() => void loadOlderMessages()}
-                    className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
-                  >
-                    <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
-                    <span className="shrink-0">
-                      {olderForSession?.loading
-                        ? gt("Loading earlier messages…")
-                        : gt("Load earlier messages")}
-                    </span>
-                    <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
-                  </button>
-                ) : null}
-                {olderForSession?.error ? (
-                  <p role="status" className="text-center text-muted-foreground text-xs">
-                    {olderForSession.error}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
-
-            {view.readDenied
-              ? null
-              : timelineItems.map((item) => {
-                  switch (item.kind) {
-                    case "user":
-                      return (
-                        <PaUserMessageRow
-                          key={item.id}
-                          message={item.message}
-                          environmentId={environmentId}
-                        />
-                      );
-                    case "work-group":
-                      return (
-                        <PaWorkGroupRow
-                          key={item.id}
-                          steps={item.steps}
-                          timestamp={item.timestamp}
-                        />
-                      );
-                    case "assistant":
-                      return (
-                        <PaAssistantMessageRow
-                          key={item.id}
-                          text={item.message.text}
-                          timestamp={item.message.timestamp}
-                          alwaysShowMeta={item.isLatestAssistant && !hasLiveTurn}
-                          commentary={item.isCommentary}
-                        />
-                      );
-                    case "compaction":
-                      return <PaCompactionRow key={item.id} message={item.message} />;
-                    case "system-output":
-                      return <PaSystemOutputRow key={item.id} message={item.message} />;
-                  }
-                })}
-
-            {hasLiveTurn && !view.readDenied ? <PaLiveTurnView liveTurn={liveTurn} /> : null}
-
-            <div ref={bottomRef} aria-hidden style={{ height: composerHeight + 20 }} />
-          </div>
-        </div>
-
-        {showScrollToBottom ? (
-          <ScrollToEndButton
-            bottom={composerHeight + 8}
-            summary={scrollToEndSummary}
-            onScrollToEnd={scrollToBottom}
-          />
-        ) : null}
-
-        <div
-          ref={composerOverlayRef}
-          className="chat-composer-lane pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 bg-gradient-to-t from-background via-background/85 to-transparent pt-4"
-        >
-          <PaComposer
-            key={JSON.stringify([environmentId, activeSessionId])}
-            environmentId={environmentId}
-            bot={bot}
-            capabilities={capabilities}
-            sessionId={activeSessionId}
-            sessionModel={activeSession?.model ?? null}
-            draft={draft}
-            hasPaneDraft={Object.values(state.drafts).some((text) => text.trim().length > 0)}
-            onDraftChange={(value) => chat.setDraft(value)}
-            running={running}
-            sending={state.sending}
-            disabled={!activeSessionId || !canOperate || !connected || view.readDenied}
-            slashCommands={commands}
-            openRequests={openRequests}
-            respondingIds={state.respondingIds}
-            canSelectModel={canSelectModel}
-            onRespondRequest={(req, decision, answers?: PaClarifyAnswers) =>
-              void chat.respondRequest(req, decision, answers)
-            }
-            onRespondSecret={(req, answer: PaSecretAnswer) => chat.respondSecret(req, answer)}
-            onSend={({ textOverride, ...options }) => {
-              isNearBottomRef.current = true;
-              setScrolledUpForSession(null);
-              return chat.send(undefined, { ...options, draftText: textOverride });
-            }}
-            onSteer={handleSteer}
-            onInterrupt={() => void chat.interrupt()}
-            statusSlot={
-              <>
-                <PaTodoProgressBar todos={liveTurn.todos} />
-                <PaQueueBar
-                  items={liveTurn.queuedItems}
-                  canOperate={canOperate}
-                  canSteer={running && canSteer && canOperate}
-                  busyIds={state.queueBusyIds}
-                  onSteer={(item) => void chat.manageQueuedItem(item, "steer")}
-                  onCancel={(item) => void chat.manageQueuedItem(item, "cancel")}
-                  onResolveUnknown={(item) => void chat.manageQueuedItem(item, "resolveUnknown")}
-                />
-              </>
-            }
-            error={streamError ?? state.initializationError}
-            onDismissError={() => chat.dismissError()}
-            modelPickerOpen={modelPicker.open}
-            onModelPickerOpenChange={(open) =>
-              setModelPicker((prev) => (open ? { ...prev, open } : { open: false, query: "" }))
-            }
-            modelQuery={modelPicker.query}
-            onModelQueryChange={(query) => setModelPicker((prev) => ({ ...prev, query }))}
-            liveReasoningEffort={liveReasoningEffort}
-            modelRefreshVersion={state.settingsVersion}
-            onReasoningChanged={(effort) => chat.setReasoning(activeSessionId, effort)}
-            onModelChanged={(model, targetSessionId) => {
-              if (capabilities?.models.scope === "session" && targetSessionId) {
-                chat.patchSession(targetSessionId, { model });
+          <div className="flex shrink-0 items-center gap-1">
+            <PaSessionPicker
+              botId={bot.botId}
+              open={sessionsOpen}
+              onOpenChange={setSessionsOpen}
+              triggerLabel={
+                activeSession
+                  ? activeSession.isPrimary
+                    ? gt("Primary conversation")
+                    : formatSourceLabel(activeSession.source)
+                  : gt("Session")
               }
-              onActivity();
-            }}
-          />
+              sessions={state.sessions}
+              hasMoreSessions={state.sessionsCursor !== null}
+              loadingMoreSessions={state.loadingMoreSessions}
+              activeSessionId={activeSessionId}
+              canCreateSession={canCreateSession}
+              canRenameSession={canRenameSession}
+              formatSourceLabel={formatSourceLabel}
+              onSelectSession={(session) => {
+                setSessionsOpen(false);
+                chat.selectSession(session);
+              }}
+              onCreateSession={() => {
+                setSessionsOpen(false);
+                void chat.createSession();
+              }}
+              onLoadMoreSessions={() => void chat.loadMoreSessions()}
+              onSessionRenamed={(sessionId, title) => chat.patchSession(sessionId, { title })}
+              onError={(message) => chat.setError(message)}
+            />
+
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              className="size-8"
+              aria-label={gt("Bot settings")}
+              onClick={onOpenSettings}
+            >
+              <Settings2Icon className="size-4" />
+            </Button>
+          </div>
+        </WorkspacePageHeader>
+
+        {/* The safe-area padding clears a landscape notch; the absolute composer lane adds its own. */}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col pl-safe pr-safe">
           <div
-            aria-hidden
-            // The open keyboard already covers the home indicator.
-            className={keyboardOpen ? "h-2" : "h-[max(0.75rem,env(safe-area-inset-bottom))]"}
-          />
+            ref={(element) => {
+              scrollContainerRef.current = element;
+              setViewport(element);
+            }}
+            data-assistant-citation-viewport="true"
+            onScroll={handleViewportScroll}
+            onTouchMove={dismissSoftwareKeyboard}
+            onClick={handleTimelineClick}
+            className="scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain px-3 pt-4 sm:px-8"
+          >
+            <div className="chat-content-lane flex flex-col">
+              {loadingChat ? (
+                <div className="flex items-center justify-center py-12 text-sm text-muted-foreground">
+                  <Loader2Icon className="mr-2 size-4 animate-spin" />
+                  <T>Loading conversation…</T>
+                </div>
+              ) : null}
+
+              {view.readDenied ? (
+                <div className="flex flex-col items-center justify-center py-12 text-center text-sm text-muted-foreground">
+                  {gt("Could not load messages")}
+                </div>
+              ) : null}
+
+              {!view.readDenied && !loadingChat && timelineItems.length === 0 && !hasLiveTurn ? (
+                <div
+                  className={cn(
+                    "flex flex-col items-center justify-center text-center",
+                    // Keeps the Bot in view above an open keyboard.
+                    keyboardOpen ? "gap-2 py-4" : "gap-3 py-16",
+                  )}
+                >
+                  <BotAvatar
+                    color={bot.avatarColor}
+                    shape={bot.avatarShape}
+                    size={keyboardOpen ? "md" : "lg"}
+                    online={bot.online && connected}
+                    running={running}
+                    visible={!covered}
+                    awaiting={openRequests.length > 0}
+                    starred={bot.isDefault}
+                  />
+                  <div className="space-y-1">
+                    <div className="text-base font-semibold">{bot.name}</div>
+                    <p className="max-w-xs text-xs text-muted-foreground">
+                      {bot.description ||
+                        (slashCommands.length > 0
+                          ? gt("Start chatting or type / to use {engine} commands.", {
+                              engine: bot.engineLabel,
+                            })
+                          : gt("Start chatting."))}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-1">
+                    {quickCommands.map((cmd) => (
+                      <button
+                        key={cmd}
+                        type="button"
+                        disabled={!canOperate}
+                        onClick={() => void chat.send(cmd)}
+                        className="rounded-full border border-border/70 bg-muted/40 px-3 py-1 font-mono text-xs text-muted-foreground transition-colors enabled:hover:bg-muted enabled:hover:text-foreground disabled:opacity-50"
+                      >
+                        {cmd}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {!view.readDenied &&
+              !view.loadingMessages &&
+              (transcript.olderCursor !== null || olderForSession?.error) ? (
+                <div className="flex flex-col gap-1.5 pb-2">
+                  {transcript.olderCursor !== null ? (
+                    <button
+                      type="button"
+                      disabled={olderForSession?.loading === true}
+                      onClick={() => void loadOlderMessages()}
+                      className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-muted-foreground text-xs hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default"
+                    >
+                      <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+                      <span className="shrink-0">
+                        {olderForSession?.loading
+                          ? gt("Loading earlier messages…")
+                          : gt("Load earlier messages")}
+                      </span>
+                      <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+                    </button>
+                  ) : null}
+                  {olderForSession?.error ? (
+                    <p role="status" className="text-center text-muted-foreground text-xs">
+                      {olderForSession.error}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {view.readDenied
+                ? null
+                : timelineItems.map((item) => {
+                    switch (item.kind) {
+                      case "user":
+                        return (
+                          <PaUserMessageRow
+                            key={item.id}
+                            message={item.message}
+                            environmentId={environmentId}
+                          />
+                        );
+                      case "work-group":
+                        return (
+                          <PaWorkGroupRow
+                            key={item.id}
+                            steps={item.steps}
+                            timestamp={item.timestamp}
+                          />
+                        );
+                      case "assistant":
+                        return (
+                          <PaAssistantMessageRow
+                            key={item.id}
+                            citationSource={
+                              citationThreadRef && !item.isCommentary
+                                ? { messageId: item.message.id, ...citationThreadRef }
+                                : undefined
+                            }
+                            text={item.message.text}
+                            timestamp={item.message.timestamp}
+                            alwaysShowMeta={item.isLatestAssistant && !hasLiveTurn}
+                            commentary={item.isCommentary}
+                          />
+                        );
+                      case "compaction":
+                        return <PaCompactionRow key={item.id} message={item.message} />;
+                      case "system-output":
+                        return <PaSystemOutputRow key={item.id} message={item.message} />;
+                    }
+                  })}
+
+              {hasLiveTurn && !view.readDenied ? <PaLiveTurnView liveTurn={liveTurn} /> : null}
+
+              <div ref={bottomRef} aria-hidden style={{ height: composerHeight + 20 }} />
+            </div>
+          </div>
+
+          {citationThreadRef && canOperate ? (
+            <AssistantSelectionToolbar
+              viewport={viewport}
+              threadRef={citationThreadRef}
+              onCite={(citation, anchor) => citeRef.current?.(citation, anchor) ?? false}
+            />
+          ) : null}
+
+          {showScrollToBottom ? (
+            <ScrollToEndButton
+              bottom={composerHeight + 8}
+              summary={scrollToEndSummary}
+              onScrollToEnd={scrollToBottom}
+            />
+          ) : null}
+
+          <div
+            ref={composerOverlayRef}
+            className="chat-composer-lane pointer-events-none absolute inset-x-0 bottom-0 z-20 min-w-0 bg-gradient-to-t from-background via-background/85 to-transparent pt-4"
+          >
+            <PaComposer
+              key={JSON.stringify([environmentId, activeSessionId])}
+              environmentId={environmentId}
+              bot={bot}
+              capabilities={capabilities}
+              sessionId={activeSessionId}
+              sessionModel={activeSession?.model ?? null}
+              draft={draft}
+              hasPaneDraft={Object.values(state.drafts).some((text) => text.trim().length > 0)}
+              onDraftChange={(value) => chat.setDraft(value)}
+              running={running}
+              sending={state.sending}
+              disabled={!activeSessionId || !canOperate || !connected || view.readDenied}
+              slashCommands={commands}
+              openRequests={openRequests}
+              contextUsage={liveTurn.usage}
+              respondingIds={state.respondingIds}
+              canSelectModel={canSelectModel}
+              clarifyDrafts={state.clarifyAnswers}
+              onClarifyDraftChange={(requestId, questionId, value) =>
+                chat.setClarifyAnswer(requestId, questionId, value)
+              }
+              onRespondRequest={(req, decision) => void chat.respondRequest(req, decision)}
+              citeRef={citeRef}
+              onRespondSecret={(req, answer: PaSecretAnswer) => chat.respondSecret(req, answer)}
+              onSend={({ textOverride, ...options }) => {
+                isNearBottomRef.current = true;
+                setScrolledUpForSession(null);
+                return chat.send(undefined, { ...options, draftText: textOverride });
+              }}
+              onSteer={handleSteer}
+              onInterrupt={() => void chat.interrupt()}
+              statusSlot={
+                <>
+                  <PaTodoProgressBar todos={liveTurn.todos} />
+                  <PaQueueBar
+                    items={liveTurn.queuedItems}
+                    canOperate={canOperate}
+                    canSteer={running && canSteer && canOperate}
+                    busyIds={state.queueBusyIds}
+                    onSteer={(item) => void chat.manageQueuedItem(item, "steer")}
+                    onCancel={(item) => void chat.manageQueuedItem(item, "cancel")}
+                    onResolveUnknown={(item) => void chat.manageQueuedItem(item, "resolveUnknown")}
+                  />
+                </>
+              }
+              error={streamError ?? state.initializationError}
+              onDismissError={() => chat.dismissError()}
+              modelPickerOpen={modelPicker.open}
+              onModelPickerOpenChange={(open) =>
+                setModelPicker((prev) => (open ? { ...prev, open } : { open: false, query: "" }))
+              }
+              modelQuery={modelPicker.query}
+              onModelQueryChange={(query) => setModelPicker((prev) => ({ ...prev, query }))}
+              liveReasoningEffort={liveReasoningEffort}
+              modelRefreshVersion={state.settingsVersion}
+              onReasoningChanged={(effort) => chat.setReasoning(activeSessionId, effort)}
+              onModelChanged={(model, targetSessionId) => {
+                if (capabilities?.models.scope === "session" && targetSessionId) {
+                  chat.patchSession(targetSessionId, { model });
+                }
+                onActivity();
+              }}
+            />
+            <div
+              aria-hidden
+              // The open keyboard already covers the home indicator.
+              className={keyboardOpen ? "h-2" : "h-[max(0.75rem,env(safe-area-inset-bottom))]"}
+            />
+          </div>
         </div>
       </div>
-    </div>
+    </AssistantCitationOpenContext>
   );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { hasPaContextUsage, paContextWindowSnapshot } from "./sessionStatus.ts";
+import { hasPaContextUsage, paContextMeter, paContextWindowSnapshot } from "./sessionStatus.ts";
 
 describe("PA context usage", () => {
   it("measures occupancy against the window and never against cumulative totals", () => {
@@ -31,5 +31,24 @@ describe("PA context usage", () => {
       false,
     );
     expect(hasPaContextUsage({ contextUsed: 0, contextMax: 8_000, contextPercent: 0 })).toBe(true);
+  });
+
+  it("fills the hairline to the reported share and warns from 80%", () => {
+    expect(paContextMeter({ contextUsed: 10, contextMax: 100, contextPercent: 79.9 })).toEqual({
+      percent: 79.9,
+      warning: false,
+    });
+    expect(paContextMeter({ contextUsed: 80, contextMax: 100, contextPercent: null })).toEqual({
+      percent: 80,
+      warning: true,
+    });
+    expect(paContextMeter({ contextUsed: 500, contextMax: 100, contextPercent: 140 })).toEqual({
+      percent: 100,
+      warning: true,
+    });
+    expect(paContextMeter({ contextUsed: 5, contextMax: null, contextPercent: 50 })).toEqual({
+      percent: null,
+      warning: false,
+    });
   });
 });

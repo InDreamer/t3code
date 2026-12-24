@@ -6,6 +6,8 @@ import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 
 import {
   collapseExpandedComposerCursor,
@@ -370,6 +372,37 @@ describe("composer rich text document model", () => {
     expect(list.childCount).toBe(2);
     expect(list.child(0).childCount).toBe(1);
     expect(list.child(1).child(1).firstChild!.textContent).toBe("child");
+  });
+
+  it("keeps @path and $skill as text when only citations become chips", () => {
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env"),
+      threadId: ThreadId.make("pa/bot/session"),
+      messageId: MessageId.make("row"),
+      text: "quoted",
+      start: 0,
+      end: 6,
+      prefix: "",
+      suffix: "",
+    });
+    const source = `ask @alice and $deploy about ${citation} now`;
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(source, (name) => ({ label: name, description: null }), {
+        citationsOnly: true,
+      }),
+    );
+    const names: string[] = [];
+    doc.firstChild!.forEach((child) => names.push(child.type.name));
+    expect(names).toEqual(["text", "composer-citation", "text"]);
+    expect(serializeEditorDoc(doc).value).toBe(source);
+    // The collapsed cursor counts the citation as one character and the @ mention as its text.
+    const end = source.length;
+    expect(collapseExpandedComposerCursor(source, end, false, true)).toBe(
+      end - citation.length + 1,
+    );
+    expect(expandCollapsedComposerCursor(source, 4 + "@alice".length, false, true)).toBe(10);
   });
 
   it("applies a shared mark to text on both sides of a chip", () => {

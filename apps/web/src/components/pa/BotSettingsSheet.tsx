@@ -7,12 +7,10 @@ import {
   type PaCapabilities,
   type PaConfigSection,
   type PaConfigSectionValue,
-  type PaModelCatalog,
   type PaSchedule,
 } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
-  AlertTriangleIcon,
   ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -31,14 +29,12 @@ import {
 import { useEffect, useRef, useState } from "react";
 
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { useStableCallback } from "~/hooks/useStableCallback";
 import {
   buildPaginationSlots,
   changedPaConfigSections,
   parseSafePaConsoleUrl,
   filterToggleItems,
   findPaMinEnabledViolation,
-  modelConfirmationForDraft,
   paConfigDrafts,
   paginateItems,
   rebasePaConfigDrafts,
@@ -46,7 +42,6 @@ import {
   type ToggleFilterMode,
 } from "@t3tools/client-runtime/pa/settings";
 import { cn } from "../../lib/utils";
-import { EffortGlyph, resolveEffortGlyph } from "../chat/EffortGlyph";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -71,16 +66,74 @@ import {
   paMutateSchedulePermissionAtom,
   paPatchConfigPermissionAtom,
 } from "./paApi";
-import {
-  findPaModelOption,
-  buildPaReasoningDescriptor,
-  formatPaReasoningLabel,
-  getSelectableReasoningLevels,
-} from "@t3tools/client-runtime/pa/reasoning";
+import { PaModelSettingsPanel } from "./PaModelPicker";
 
 type SettingsTab = "profile" | "model" | "toggles" | "schedules";
 
 const TOGGLE_FILTER_THRESHOLD = 8;
+
+type ToggleItem = Extract<PaConfigSection, { kind: "toggleList" }>["items"][number];
+
+/** The text opens the full description in place; the switch only toggles. */
+function ToggleItemRow({
+  item,
+  checked,
+  onCheckedChange,
+}: {
+  readonly item: ToggleItem;
+  readonly checked: boolean;
+  readonly onCheckedChange: (checked: boolean) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const description = item.description?.trim() || null;
+  const label = (
+    <>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className="min-w-0 truncate font-medium text-xs">{item.label}</span>
+        {item.group ? (
+          <Badge variant="secondary" size="sm" className="shrink-0">
+            {item.group}
+          </Badge>
+        ) : null}
+      </span>
+      {description ? (
+        <span
+          className={cn(
+            "block whitespace-pre-line break-words text-2xs text-muted-foreground",
+            !open && "line-clamp-2",
+          )}
+        >
+          {description}
+        </span>
+      ) : null}
+    </>
+  );
+  return (
+    <div
+      className="flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-background/60 px-3 py-2"
+      data-pa-toggle-item={item.id}
+    >
+      {description ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+          className="min-w-0 flex-1 cursor-pointer space-y-0.5 rounded-sm text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        >
+          {label}
+        </button>
+      ) : (
+        <div className="min-w-0 flex-1 space-y-0.5">{label}</div>
+      )}
+      <Switch
+        size="sm"
+        aria-label={item.label}
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+      />
+    </div>
+  );
+}
 
 function ToggleListSection({
   section,
@@ -192,36 +245,17 @@ function ToggleListSection({
           ) : (
             <div className="space-y-1.5">
               {pageSlice.items.map((item) => (
-                <div
+                <ToggleItemRow
                   key={item.id}
-                  className="flex items-center justify-between rounded-lg border border-border/50 bg-background/60 px-3 py-2"
-                >
-                  <div className="min-w-0 pr-3">
-                    <div className="flex items-center gap-1.5">
-                      <span className="truncate font-medium text-xs">{item.label}</span>
-                      {item.group && item.description ? (
-                        <Badge variant="secondary" size="sm" className="shrink-0">
-                          {item.group}
-                        </Badge>
-                      ) : null}
-                    </div>
-                    {item.description || item.group ? (
-                      <div className="truncate text-2xs text-muted-foreground">
-                        {item.description ?? item.group}
-                      </div>
-                    ) : null}
-                  </div>
-                  <Switch
-                    size="sm"
-                    checked={enabled.has(item.id)}
-                    onCheckedChange={(next) => {
-                      const copy = new Set(enabled);
-                      if (next) copy.add(item.id);
-                      else copy.delete(item.id);
-                      onChange(Array.from(copy));
-                    }}
-                  />
-                </div>
+                  item={item}
+                  checked={enabled.has(item.id)}
+                  onCheckedChange={(next) => {
+                    const copy = new Set(enabled);
+                    if (next) copy.add(item.id);
+                    else copy.delete(item.id);
+                    onChange(Array.from(copy));
+                  }}
+                />
               ))}
             </div>
           )}
@@ -370,7 +404,7 @@ function BotSettingsBody({
   const schedulesSupported = canMutateSchedule && capabilities?.schedules.supported === true;
 
   const [tab, setTab] = useState<SettingsTab>("profile");
-  const [loading, setLoading] = useState(configSupported || modelsSupported || schedulesSupported);
+  const [loading, setLoading] = useState(configSupported || schedulesSupported);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(false);
@@ -381,12 +415,6 @@ function BotSettingsBody({
       mounted.current = false;
     };
   }, []);
-  /** The model pick the engine asked to confirm; confirming resends exactly that pick. */
-  const [pendingConfirm, setPendingConfirm] = useState<{
-    readonly message: string;
-    readonly provider: string;
-    readonly model: string;
-  } | null>(null);
 
   const [name, setName] = useState(bot.name);
   const [avatarColor, setAvatarColor] = useState(bot.avatarColor);
@@ -402,11 +430,6 @@ function BotSettingsBody({
   const [config, setConfig] = useState<PaBotConfig | null>(null);
   const nativeConsoleUrl = parseSafePaConsoleUrl(config?.nativeConsoleUrl);
   const [drafts, setDrafts] = useState<Record<string, PaConfigSectionValue>>({});
-  const [catalog, setCatalog] = useState<PaModelCatalog | null>(null);
-  const [provider, setProvider] = useState("");
-  const [model, setModel] = useState("");
-  const [reasoningEffort, setReasoningEffort] = useState("");
-  const getModelDraft = useStableCallback(() => ({ provider, model }));
 
   const [schedules, setSchedules] = useState<ReadonlyArray<PaSchedule>>([]);
   const [schedulePage, setSchedulePage] = useState(1);
@@ -417,7 +440,7 @@ function BotSettingsBody({
   const [newSchedulePrompt, setNewSchedulePrompt] = useState("");
   const [newScheduleDeliver, setNewScheduleDeliver] = useState("");
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the agent's config sections, model catalog and schedules when the editor opens
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the agent's config sections and schedules when the editor opens
   useEffect(() => {
     let cancelled = false;
     const loads: Array<Promise<unknown>> = [];
@@ -427,17 +450,6 @@ function BotSettingsBody({
           if (cancelled) return;
           setConfig(loaded);
           setDrafts(paConfigDrafts(loaded));
-        }),
-      );
-    }
-    if (modelsSupported && environmentId) {
-      loads.push(
-        paApi.getBotModels(environmentId, bot.botId).then((loaded) => {
-          if (cancelled) return;
-          setCatalog(loaded);
-          setProvider(loaded.current?.provider ?? "");
-          setModel(loaded.current?.model ?? "");
-          setReasoningEffort(loaded.current?.reasoningEffort ?? "");
         }),
       );
     }
@@ -458,31 +470,14 @@ function BotSettingsBody({
     return () => {
       cancelled = true;
     };
-  }, [bot.botId, configSupported, modelsSupported, schedulesSupported, gt, environmentId]);
+  }, [bot.botId, configSupported, schedulesSupported, gt]);
 
   const sections = configSupported ? (config?.sections ?? []) : [];
   const profileSections = sections.filter((s) => s.kind !== "toggleList");
   const toggleSections = sections.filter(
     (s): s is Extract<PaConfigSection, { kind: "toggleList" }> => s.kind === "toggleList",
   );
-  const activeProvider =
-    catalog?.providers.find((p) => p.id === provider) ??
-    catalog?.providers.find((p) => p.isCurrent) ??
-    null;
-  const selectedProviderId = provider || activeProvider?.id || catalog?.current?.provider || null;
-  const selectedModelOption = findPaModelOption(catalog, selectedProviderId, model || null);
-  const reasoningLevels = getSelectableReasoningLevels(catalog, selectedProviderId, model || null);
-  const reasoningDescriptor = buildPaReasoningDescriptor(
-    catalog,
-    selectedProviderId,
-    model || null,
-    null,
-    m,
-  );
-
-  const handleSave = async (
-    confirmed: { readonly provider: string; readonly model: string } | null = null,
-  ) => {
+  const handleSave = async () => {
     if (saving) return;
     const nextName = name.trim() || bot.agentRef;
     const metaPatch = !canEditMeta
@@ -496,41 +491,8 @@ function BotSettingsBody({
           ...(pinned !== savedMeta.pinned ? { pinned } : {}),
         };
     const changedSections = changedPaConfigSections(sections, drafts);
-    const currentModel = catalog?.current ?? null;
-    const providerField = provider;
-    const modelField = model;
-    const reasoningField = reasoningEffort;
-    const submittedModel = confirmed?.model ?? model.trim();
-    // "Follow default" still pins a concrete provider: the engine cannot pin a model without one.
-    const submittedProvider =
-      confirmed?.provider ?? (provider || activeProvider?.id || currentModel?.provider || "");
-    const modelChanged =
-      modelsSupported &&
-      catalog !== null &&
-      submittedModel.length > 0 &&
-      (confirmed !== null ||
-        submittedModel !== currentModel?.model ||
-        (provider !== "" && provider !== currentModel?.provider));
-    const validReasoning = reasoningLevels.some((level) => level.id === reasoningEffort)
-      ? reasoningEffort
-      : "";
-    const reasoningChanged =
-      modelsSupported &&
-      catalog !== null &&
-      validReasoning.length > 0 &&
-      validReasoning !== (currentModel?.reasoningEffort ?? "");
-
-    if (
-      Object.keys(metaPatch).length === 0 &&
-      changedSections.length === 0 &&
-      !modelChanged &&
-      !reasoningChanged
-    ) {
+    if (Object.keys(metaPatch).length === 0 && changedSections.length === 0) {
       onClose();
-      return;
-    }
-    if (modelChanged && !submittedProvider) {
-      setError(gt("Select a model provider"));
       return;
     }
     const belowMinimum = findPaMinEnabledViolation(changedSections, drafts);
@@ -546,7 +508,6 @@ function BotSettingsBody({
 
     setSaving(true);
     setError(null);
-    setPendingConfirm(null);
     // Each block that lands becomes the new baseline at once, so a later failure cannot leave
     // saved edits looking unsaved; drafts typed during the save are kept, not overwritten.
     try {
@@ -569,51 +530,6 @@ function BotSettingsBody({
         );
         const description = paProfileDescription(nextConfig);
         onSaved(description === undefined ? undefined : { description });
-      }
-      if (
-        (modelChanged || reasoningChanged) &&
-        catalog &&
-        catalog.scope !== "session" &&
-        environmentId
-      ) {
-        const result = await paApi.selectBotModel(environmentId, {
-          botId: bot.botId,
-          ...(modelChanged ? { provider: submittedProvider, model: submittedModel } : {}),
-          ...(reasoningChanged ? { reasoningEffort: validReasoning } : {}),
-          ...(confirmed ? { confirm: true } : {}),
-        });
-        if (result.status === "confirmRequired") {
-          setPendingConfirm(
-            modelConfirmationForDraft(
-              getModelDraft(),
-              { provider: providerField, model: modelField },
-              { provider: submittedProvider, model: submittedModel, message: result.message },
-            ),
-          );
-          setSaving(false);
-          return;
-        }
-        const nextCurrent = {
-          ...(catalog.current?.reasoningEffort !== undefined
-            ? { reasoningEffort: catalog.current.reasoningEffort }
-            : {}),
-          ...result.current,
-        };
-        setCatalog((prev) => (prev ? { ...prev, current: nextCurrent } : prev));
-        if (modelChanged) {
-          // "Follow default" is no longer offered once a provider is pinned: show the saved pick,
-          // unless the fields were changed while saving.
-          setProvider((current) =>
-            current === providerField ? (nextCurrent.provider ?? "") : current,
-          );
-          setModel((current) => (current === modelField ? nextCurrent.model : current));
-        }
-        if (reasoningChanged && nextCurrent.reasoningEffort !== undefined) {
-          setReasoningEffort((current) =>
-            current === reasoningField ? (nextCurrent.reasoningEffort ?? "") : current,
-          );
-        }
-        onSaved({ model: nextCurrent.model, provider: nextCurrent.provider });
       }
       if (mounted.current) onClose();
     } catch (err) {
@@ -758,39 +674,6 @@ function BotSettingsBody({
             </div>
           ) : null}
 
-          {modelsSupported && pendingConfirm ? (
-            <div className="space-y-2 rounded-lg border border-warning/40 bg-warning-surface p-3 text-warning-foreground text-xs">
-              <div className="flex items-start gap-2">
-                <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
-                <p className="whitespace-pre-wrap">{pendingConfirm.message}</p>
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  disabled={saving}
-                  onClick={() => setPendingConfirm(null)}
-                >
-                  <T>Cancel</T>
-                </Button>
-                <Button
-                  type="button"
-                  size="xs"
-                  disabled={saving}
-                  onClick={() =>
-                    void handleSave({
-                      provider: pendingConfirm.provider,
-                      model: pendingConfirm.model,
-                    })
-                  }
-                >
-                  <T>Confirm switch</T>
-                </Button>
-              </div>
-            </div>
-          ) : null}
-
           {!loading && activeTab === "profile" ? (
             <div className="space-y-4">
               <div className="space-y-1.5">
@@ -922,117 +805,13 @@ function BotSettingsBody({
             </div>
           ) : null}
 
-          {!loading && activeTab === "model" && catalog ? (
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="pa-model-provider">
-                  <T>Model provider</T>
-                </Label>
-                <PaNativeSelect
-                  id="pa-model-provider"
-                  value={provider}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setProvider(next);
-                    setPendingConfirm(null);
-                    const found = catalog.providers.find((p) => p.id === next);
-                    if (found?.models[0]) setModel(found.models[0].id);
-                  }}
-                >
-                  {catalog.current?.provider ? null : <option value="">{gt("Use default")}</option>}
-                  {catalog.providers.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label} ({opt.id})
-                    </option>
-                  ))}
-                </PaNativeSelect>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="pa-model-name">
-                  <T>Default model</T>
-                </Label>
-                {activeProvider && activeProvider.models.length > 0 ? (
-                  <PaNativeSelect
-                    id="pa-model-name"
-                    value={model}
-                    onChange={(e) => {
-                      setModel(e.target.value);
-                      setPendingConfirm(null);
-                    }}
-                  >
-                    {model && !activeProvider.models.some((item) => item.id === model) ? (
-                      <option value={model}>{gt("{model} (current)", { model })}</option>
-                    ) : null}
-                    {activeProvider.models.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.id}
-                      </option>
-                    ))}
-                  </PaNativeSelect>
-                ) : catalog.allowCustom ? (
-                  <Input
-                    id="pa-model-name"
-                    value={model}
-                    onChange={(e) => {
-                      setModel(e.target.value);
-                      setPendingConfirm(null);
-                    }}
-                    placeholder={gt("Enter a model name")}
-                  />
-                ) : (
-                  <div className="text-muted-foreground text-xs">
-                    <T>No models available</T>
-                  </div>
-                )}
-              </div>
-
-              {reasoningLevels.length > 0 ? (
-                <div className="space-y-1.5">
-                  <Label>
-                    <T>Reasoning effort</T>
-                  </Label>
-                  <div
-                    role="radiogroup"
-                    aria-label={gt("Reasoning effort")}
-                    className="grid grid-cols-4 gap-1.5"
-                  >
-                    {reasoningLevels.map((level) => {
-                      const selected = level.id.toLowerCase() === reasoningEffort.toLowerCase();
-                      const glyph = reasoningDescriptor
-                        ? resolveEffortGlyph(reasoningDescriptor, level.id)
-                        : null;
-                      return (
-                        <button
-                          key={level.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={selected}
-                          onClick={() => setReasoningEffort(level.id)}
-                          className={cn(
-                            "flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs transition-colors",
-                            selected
-                              ? "border-primary bg-primary/10 font-medium text-foreground"
-                              : "border-border/60 text-muted-foreground hover:bg-muted/40 hover:text-foreground",
-                          )}
-                        >
-                          {glyph ? (
-                            <EffortGlyph count={glyph.count} filled={glyph.filled} size="xs" />
-                          ) : null}
-                          <span className="truncate">
-                            {formatPaReasoningLabel(level.id, level.label, m)}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : selectedModelOption?.reasoning === false ? (
-                <p className="text-2xs text-muted-foreground">
-                  <T>This model does not support changing reasoning effort</T>
-                </p>
-              ) : null}
-            </div>
+          {activeTab === "model" ? (
+            <PaModelSettingsPanel
+              environmentId={environmentId}
+              bot={bot}
+              modelScope={capabilities?.models.scope ?? "agent"}
+              onSaved={onSaved}
+            />
           ) : null}
 
           {!loading && activeTab === "toggles" ? (
@@ -1235,7 +1014,7 @@ function BotSettingsBody({
         </div>
       </ScrollArea>
 
-      {activeTab !== "schedules" ? (
+      {activeTab !== "schedules" && activeTab !== "model" ? (
         <div className="flex items-center justify-end gap-2 border-t border-border/60 px-5 py-3">
           <Button type="button" variant="outline" size="sm" onClick={onClose}>
             <T>Close</T>
@@ -1243,7 +1022,7 @@ function BotSettingsBody({
           <Button
             type="button"
             size="sm"
-            disabled={saving || loading || !(canEditMeta || configSupported || modelsSupported)}
+            disabled={saving || loading || !(canEditMeta || configSupported)}
             onClick={() => void handleSave()}
           >
             {saving ? (

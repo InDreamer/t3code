@@ -6,10 +6,23 @@ import {
   summarizePaLiveActivity,
   formatPaSessionSource,
 } from "@t3tools/client-runtime/pa/presentation";
-import { AuthOrchestrationReadScope, EnvironmentId } from "@t3tools/contracts";
+import { paCitationThreadId, parsePaCitationThreadId } from "@t3tools/shared/paCitations";
+import {
+  AuthOrchestrationReadScope,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type AssistantCitation,
+} from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
-import { use, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View, type ScrollViewInstance } from "react-native";
+import { use, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Platform,
+  Pressable,
+  useWindowDimensions,
+  View,
+  type ScrollViewInstance,
+} from "react-native";
 import { useKeyboardState, KeyboardStickyView } from "react-native-keyboard-controller";
 import { useSharedValue } from "react-native-reanimated";
 
@@ -18,10 +31,12 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useBarOverlap } from "../../components/ui/useBarInset";
+import { cn } from "../../lib/cn";
 import { chatContentMaxWidth } from "../../lib/layout";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
@@ -35,6 +50,13 @@ import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ComposerPopoverHost } from "../threads/ComposerPopoverHost";
+import { derivePendingUserInputMaxHeight } from "../threads/pendingUserInputLayout";
+import {
+  finishThreadMessageJump,
+  pendingThreadMessageJump,
+  requestThreadMessageJump,
+  subscribeThreadMessageJump,
+} from "../threads/threadMessageJump";
 import { useMessageTimeFormatter } from "../threads/useMessageTimeFormatter";
 import { BotAvatar } from "./BotAvatar";
 import {
@@ -59,6 +81,9 @@ import { usePaBotChat } from "./usePaBotChat";
 import { paModelCatalogs, usePaModelCatalog } from "./usePaModelCatalog";
 
 const NEAR_BOTTOM_PX = 96;
+/** How many older pages a citation jump reads before giving up on its message. */
+const CITATION_JUMP_MAX_PAGES = 20;
+const CITATION_HIGHLIGHT_MS = 2000;
 
 // Selecting another Bot reuses this route, so its chat and scroll position are keyed.
 export function PaBotRouteScreen({ route }: StaticScreenProps<PaBotParams>) {
@@ -118,6 +143,31 @@ function PaBotRoute({
   // Anchoring is only for rows read in above; left on, a header row changing size moves the chat.
   const [prepending, setPrepending] = useState(false);
   const keyboardHeight = useKeyboardState((keyboard) => keyboard.height);
+  const [composerCanCite, setComposerCanCite] = useState(false);
+  const citeRef = useRef<((citation: AssistantCitation) => void) | null>(null);
+  const citationThreadId = state.activeSessionId
+    ? ThreadId.make(paCitationThreadId(params.botId, state.activeSessionId))
+    : null;
+  const citationSource = (messageId: string) =>
+    citationThreadId
+      ? { environmentId, threadId: citationThreadId, messageId: MessageId.make(messageId) }
+      : undefined;
+  // Row tops in the transcript, read when a citation asks to jump to one of them.
+  const rowTops = useRef(new Map<string, number>());
+  const [, setLayoutTick] = useState(0);
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const jumpPages = useRef(0);
+  const jumpKey = citationThreadId ? JSON.stringify([environmentId, citationThreadId]) : null;
+  const pendingJump = useSyncExternalStore(subscribeThreadMessageJump, () =>
+    jumpKey ? pendingThreadMessageJump(jumpKey) : null,
+  );
+  const { height: windowHeight } = useWindowDimensions();
+  const requestMaxHeight = derivePendingUserInputMaxHeight({
+    windowHeight,
+    keyboardHeight,
+    navigationHeaderHeight: barOverlap,
+    composerOverlapHeight: composerBottomInset + controlInsets.bottom,
+  });
   const followEnd = (animated: boolean) => {
     following.current = true;
     beforePrepend.current = undefined;
@@ -168,6 +218,72 @@ function PaBotRoute({
     );
     return () => chat.setOpenModelPicker(null);
   }, [chat, navigation, params.environmentId, params.botId, canSelectModel, visible]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a citation jump waits for its row's native layout, reading older pages until the row is there
+  useEffect(() => {
+    if (!pendingJump || !jumpKey || view.loadingMessages || view.older?.loading) return;
+    const top = rowTops.current.get(pendingJump);
+    if (top !== undefined) {
+      finishThreadMessageJump(jumpKey);
+      jumpPages.current = 0;
+      following.current = false;
+      scrollRef.current?.scrollTo({ y: Math.max(0, top - barOverlap - 12), animated: true });
+      setHighlighted(pendingJump);
+      return;
+    }
+    if (!view.transcript.messages.some((message) => message.id === pendingJump)) {
+      // A failed read ends the jump; reading again on every render would retry it in a loop.
+      const readError = jumpPages.current > 0 ? (view.older?.error ?? null) : null;
+      if (
+        !readError &&
+        view.transcript.olderCursor &&
+        jumpPages.current < CITATION_JUMP_MAX_PAGES
+      ) {
+        jumpPages.current += 1;
+        loadOlder();
+        return;
+      }
+      finishThreadMessageJump(jumpKey);
+      jumpPages.current = 0;
+      Dialog.alert(gt("Could not find the quoted message"), readError ?? undefined);
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the jump highlight fades on a timer, not on a user action
+  useEffect(() => {
+    if (!highlighted) return;
+    const timer = setTimeout(() => setHighlighted(null), CITATION_HIGHLIGHT_MS);
+    return () => clearTimeout(timer);
+  }, [highlighted]);
+  const openCitation = async (citation: AssistantCitation) => {
+    const target = parsePaCitationThreadId(citation.threadId);
+    const sameBot =
+      target !== null &&
+      target.botId === params.botId &&
+      citation.environmentId === params.environmentId;
+    // The session may sit past the conversations loaded so far.
+    const session =
+      sameBot && target.sessionId !== state.activeSessionId
+        ? await chat.findSession(target.sessionId)
+        : undefined;
+    if (!sameBot || (target.sessionId !== state.activeSessionId && !session)) {
+      Dialog.alert(
+        gt("Could not find the quoted message"),
+        gt("It belongs to a conversation this Bot no longer lists."),
+      );
+      return;
+    }
+    // The request outlives this page, which remounts for the other session.
+    requestThreadMessageJump(
+      JSON.stringify([environmentId, citation.threadId]),
+      citation.messageId,
+    );
+    if (session) chat.selectSession(session);
+  };
+  const canCite = composerCanCite && canOperate && state.activeSessionId !== null;
+  const trackRow = (id: string, top: number) => {
+    rowTops.current.set(id, top);
+    if (id === pendingJump) setLayoutTick((tick) => tick + 1);
+  };
 
   const sheetParams = { environmentId: params.environmentId, botId: params.botId };
   const activeSession = view.activeSession;
@@ -440,20 +556,38 @@ function PaBotRoute({
                           key={item.id}
                           message={item.message}
                           environmentId={environmentId}
+                          onOpenCitation={(citation) => void openCitation(citation)}
                         />
                       );
                     case "work-group":
                       return <PaWorkGroupRow key={item.id} steps={item.steps} />;
                     case "assistant":
                       return (
-                        <PaAssistantMessageRow
+                        <View
                           key={item.id}
-                          text={item.message.text}
-                          timestamp={item.message.timestamp}
-                          showMeta={!item.isCommentary}
-                          commentary={item.isCommentary}
-                          truncated={item.message.truncated === true}
-                        />
+                          onLayout={(event) =>
+                            trackRow(item.message.id, event.nativeEvent.layout.y)
+                          }
+                          className={cn(
+                            "rounded-xl",
+                            highlighted === item.message.id && "bg-primary/10",
+                          )}
+                        >
+                          <PaAssistantMessageRow
+                            text={item.message.text}
+                            timestamp={item.message.timestamp}
+                            showMeta={!item.isCommentary}
+                            commentary={item.isCommentary}
+                            truncated={item.message.truncated === true}
+                            {...(item.isCommentary || !canCite
+                              ? {}
+                              : {
+                                  citationSource: citationSource(item.message.id),
+                                  onCite: (citation: AssistantCitation) =>
+                                    citeRef.current?.(citation),
+                                })}
+                          />
+                        </View>
                       );
                     case "compaction":
                       return <PaCompactionRow key={item.id} message={item.message} />;
@@ -520,10 +654,14 @@ function PaBotRoute({
                   modelId={modelSelection.model}
                   reasoningLabel={modelSelection.reasoningLabel}
                   bottomInset={composerBottomInset}
+                  requestMaxHeight={requestMaxHeight}
                   contentMaxWidth={contentMaxWidth}
                   onOpenModel={() => navigation.navigate("PaModel", sheetParams)}
                   onHeightChange={setComposerHeight}
                   hidden={!visible}
+                  citeRef={citeRef}
+                  onCiteAvailabilityChange={setComposerCanCite}
+                  onGoToCitation={(citation) => void openCitation(citation)}
                   onFocusChange={(focused) => {
                     setComposerFocused(focused);
                     if (focused && following.current) scrollToEnd(true);

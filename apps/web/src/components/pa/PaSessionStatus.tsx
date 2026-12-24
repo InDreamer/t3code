@@ -8,7 +8,6 @@ import {
   CircleIcon,
   CircleSlashIcon,
   CornerUpRightIcon,
-  GaugeIcon,
   ListTodoIcon,
   TriangleAlertIcon,
   XIcon,
@@ -23,6 +22,7 @@ import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import {
   hasPaContextUsage,
+  paContextMeter,
   paContextWindowSnapshot,
 } from "@t3tools/client-runtime/pa/session-status";
 
@@ -199,33 +199,54 @@ export function PaQueueBar({
   );
 }
 
-/** How full the session's context is; hidden until the engine reports it. */
-export function PaContextUsageButton({ usage }: { readonly usage: PaContextUsage | null }) {
+/**
+ * How full the session's context is, as a 2px line along the composer's top edge; hidden until the
+ * engine reports it. Its taller invisible hit area opens the breakdown on hover or tap.
+ */
+export function PaContextHairline({ usage }: { readonly usage: PaContextUsage | null }) {
   const gt = useGT();
   if (!hasPaContextUsage(usage)) return null;
+  const meter = paContextMeter(usage);
   const label =
-    usage.contextPercent !== null
-      ? `${Math.round(usage.contextPercent)}%`
+    meter.percent !== null
+      ? `${Math.round(meter.percent)}%`
       : formatContextWindowTokens(usage.contextUsed);
   return (
     <Popover>
       <PopoverTrigger
+        openOnHover
+        delay={150}
         render={
-          <Button
+          <button
             type="button"
-            size="xs"
-            variant="ghost-muted"
             aria-label={gt("Context usage {label}", { label })}
-          >
-            <GaugeIcon className="size-3.5" />
-            <span className="tabular-nums">{label}</span>
-          </Button>
+            data-pa-context-hairline
+            className="group/context absolute inset-x-4 top-0 z-20 h-2.5 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          />
         }
-      />
-      <PopoverPopup align="end" className="w-72">
+      >
+        <span
+          aria-hidden="true"
+          className="absolute inset-x-0 top-px block h-0.5 overflow-hidden rounded-full bg-foreground/8"
+        >
+          {meter.percent !== null ? (
+            <span
+              className={cn(
+                "block h-full rounded-full transition-[width] duration-300",
+                meter.warning
+                  ? "bg-warning"
+                  : "bg-muted-foreground/45 group-hover/context:bg-primary/70",
+              )}
+              style={{ width: `${meter.percent}%` }}
+            />
+          ) : null}
+        </span>
+      </PopoverTrigger>
+      <PopoverPopup side="top" align="start" className="w-72">
         <div className="space-y-2">
           <ThreadDetailsContext usage={paContextWindowSnapshot(usage)} />
-          {usage.totalTokens !== undefined || usage.compressionCount !== undefined ? (
+          {usage.totalTokens !== undefined ||
+          (usage.compressionCount !== undefined && usage.compressionCount > 0) ? (
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-2xs text-muted-foreground">
               {usage.totalTokens !== undefined ? (
                 <span>
