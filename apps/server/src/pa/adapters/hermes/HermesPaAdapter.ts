@@ -169,6 +169,14 @@ interface TrackedSessionState {
 
 type FeedRequest = HermesTrackedRequest & { readonly connection?: HermesRpcConnection };
 
+/** Queued messages run on their own, unless a lost turn ahead of them waits for the user. */
+function queueWillRun(pending: HermesResumeSnapshot["pending"]): boolean {
+  return (
+    pending?.some((item) => item.status === "queued") === true &&
+    !pending.some((item) => item.status === "unknown")
+  );
+}
+
 function snapshotRequests(
   snapshot: HermesResumeSnapshot,
   conn: HermesRpcConnection,
@@ -456,6 +464,8 @@ export class HermesPaAdapter implements PaEngineInstance {
     string,
     { key: string; reply: PaReply | null; cursor?: string }
   >();
+  /** Sessions whose queue waits behind a lost turn, until Hermes stops listing them `starting`. */
+  private readonly blockedQueues = new Set<string>();
   private readonly slashRuns = new Map<string, SlashRun>();
   private readonly stagedInputs = new Map<
     string,
@@ -519,6 +529,7 @@ export class HermesPaAdapter implements PaEngineInstance {
     this.settledSlashRuns.clear();
     this.sessionStates.clear();
     this.rosterReplies.clear();
+    this.blockedQueues.clear();
     this.pool.closeAll();
   };
 
@@ -573,7 +584,31 @@ export class HermesPaAdapter implements PaEngineInstance {
     }
   }
 
-  private async activeSessions(conn: HermesRpcConnection) {
+  /**
+   * Hermes lists a session as `starting` for as long as it holds a queued message, even when a turn
+   * lost to a restart blocks that queue for good. Looked up on a short-lived viewer so closing it
+   * never detaches a feed on the profile socket.
+   */
+  private async isQueueBlocked(profile: string, sessionId: string): Promise<boolean> {
+    const key = this.sessionKey(profile, sessionId);
+    if (this.blockedQueues.has(key)) return true;
+    const lookup = await this.pool.openConnection(profile);
+    try {
+      const snapshot = await lookup.call<HermesResumeSnapshot>("session.resume", {
+        session_id: sessionId,
+        omit_messages: true,
+        defer_history: true,
+      });
+      const blocked =
+        !snapshot.running && snapshot.pending?.some((item) => item.status === "unknown") === true;
+      if (blocked) this.blockedQueues.add(key);
+      return blocked;
+    } finally {
+      lookup.close();
+    }
+  }
+
+  private async activeSessions(profile: string, conn: HermesRpcConnection) {
     let complete = true;
     const result = await conn
       .call<{ sessions: ReadonlyArray<HermesSessionRow> }>("session.active_list")
@@ -598,6 +633,15 @@ export class HermesPaAdapter implements PaEngineInstance {
               ? "working"
               : "idle",
         );
+    }
+    const prefix = this.sessionKey(profile, "");
+    for (const key of this.blockedQueues) {
+      if (key.startsWith(prefix) && states.get(key.slice(prefix.length)) !== "starting")
+        this.blockedQueues.delete(key);
+    }
+    for (const [id, state] of states) {
+      if (state === "starting" && (await this.isQueueBlocked(profile, id).catch(() => false)))
+        states.set(id, "idle");
     }
     return { states, rows: result.sessions, complete };
   }
@@ -640,7 +684,7 @@ export class HermesPaAdapter implements PaEngineInstance {
   ): Promise<PaAgentRow> {
     const conn = await this.pool.getConnection(row.name).catch(() => null);
     if (!conn) return { ...agent, activeSessions: null };
-    const active = await this.activeSessions(conn).catch(() => undefined);
+    const active = await this.activeSessions(row.name, conn).catch(() => undefined);
     const sessions = new Map<string, HermesSessionRow>();
     for (const session of [row.last_session, row.canonical_session]) {
       const id = session?.resolved_id ?? session?.id;
@@ -1056,8 +1100,7 @@ export class HermesPaAdapter implements PaEngineInstance {
     state.requests.clear();
     for (const [id, request] of requests) state.requests.set(id, request);
     return {
-      running:
-        snapshot.running || snapshot.pending?.some((item) => item.status === "queued") === true,
+      running: snapshot.running || queueWillRun(snapshot.pending),
       openRequests: Array.from(requests.values(), (tracked) => tracked.request),
     };
   };

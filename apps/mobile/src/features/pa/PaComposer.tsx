@@ -671,11 +671,7 @@ export function PaComposer(props: {
                   </ComposerToolbarRow>
                 </ComposerDictationToolbar>
               </Animated.View>
-              <PaContextEdge
-                usage={liveTurn.usage}
-                open={contextOpen}
-                borderRadius={chrome.borderRadius}
-              />
+              <PaContextEdge usage={liveTurn.usage} borderRadius={chrome.borderRadius} />
             </ComposerSurface>
           </View>
         )}

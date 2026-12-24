@@ -222,7 +222,7 @@ export function PaContextEdge({ usage }: { readonly usage: PaContextUsage | null
             type="button"
             aria-label={gt("Context usage {label}", { label })}
             data-pa-context-edge
-            className="group/context absolute inset-x-4 top-0 z-20 h-2.5 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="absolute inset-x-4 top-0 z-20 h-2.5 cursor-default rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           />
         }
       >
@@ -232,9 +232,7 @@ export function PaContextEdge({ usage }: { readonly usage: PaContextUsage | null
             className={cn(
               "pointer-events-none absolute -inset-x-4 top-0 h-6 rounded-t-2xl border border-b-0",
               "mask-no-repeat [mask-image:linear-gradient(to_right,transparent,black_var(--edge-fade),black_calc(100%-var(--edge-fade)),transparent)] transition-[mask-size] duration-300",
-              meter.warning
-                ? "border-warning"
-                : "border-foreground/60 group-hover/context:border-primary group-data-popup-open/context:border-primary",
+              meter.warning ? "border-warning" : "border-primary",
             )}
             style={
               {

@@ -205,24 +205,24 @@ function useTokenFormat() {
   return (tokens: number) => format.format(tokens);
 }
 
-const EDGE_WIDTH = 1.5;
+// iOS glass draws its own thin white rim, so the edge needs more width and a color to stand out.
+const EDGE_WIDTH = 2.5;
 
 function EdgeStroke(props: {
   readonly color?: string;
-  readonly opacity: number;
   readonly radius: number;
   readonly percent: number;
   readonly fade: number;
 }) {
-  const { color, opacity, radius } = props;
+  const { color, radius } = props;
   const gradientId = `pa-context-${useId().replace(/[^\w-]/gu, "")}`;
   return (
     <Svg width="100%" height={radius}>
       <Defs>
         <LinearGradient id={gradientId} x1="0" y1="0" x2={props.percent / 100} y2="0">
           <Stop offset="0" stopColor={color} stopOpacity={0} />
-          <Stop offset={props.fade} stopColor={color} stopOpacity={opacity} />
-          <Stop offset={1 - props.fade} stopColor={color} stopOpacity={opacity} />
+          <Stop offset={props.fade} stopColor={color} />
+          <Stop offset={1 - props.fade} stopColor={color} />
           <Stop offset="1" stopColor={color} stopOpacity={0} />
         </LinearGradient>
       </Defs>
@@ -246,7 +246,6 @@ const ThemedEdgeStroke = withUniwind(EdgeStroke);
  */
 export function PaContextEdge(props: {
   readonly usage: PaContextUsage | null;
-  readonly open: boolean;
   readonly borderRadius: number;
 }) {
   const [height, setHeight] = useState(0);
@@ -264,10 +263,7 @@ export function PaContextEdge(props: {
     >
       {height > 0 ? (
         <ThemedEdgeStroke
-          colorClassName={
-            meter.warning ? "accent-warning" : props.open ? "accent-primary" : "accent-foreground"
-          }
-          opacity={meter.warning || props.open ? 1 : 0.55}
+          colorClassName={meter.warning ? "accent-warning" : "accent-primary"}
           // A one-row composer is shorter than two radii; the platform rounds it to half its height.
           radius={Math.min(props.borderRadius, height / 2)}
           percent={meter.edge.percent}

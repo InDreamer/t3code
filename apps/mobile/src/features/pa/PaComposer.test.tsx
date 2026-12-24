@@ -280,7 +280,7 @@ it("lights the composer's own outline to the used share, rounded like the one-ro
   };
   expect(edge()).toBeNull();
   screen.render({ usage: { contextUsed: 1, contextMax: 4, contextPercent: 25 } });
-  expect(edge()).toEqual({ radius: "24", end: "0.25", color: "accent-foreground" });
+  expect(edge()).toEqual({ radius: "24", end: "0.25", color: "accent-primary" });
   screen.render({ usage: { contextUsed: 9, contextMax: 10, contextPercent: 90 } });
   expect(edge()).toEqual({ radius: "24", end: "0.9", color: "accent-warning" });
 });

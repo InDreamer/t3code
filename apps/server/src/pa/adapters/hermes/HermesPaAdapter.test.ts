@@ -212,6 +212,34 @@ describe("HermesPaAdapter profile routing", () => {
     expect(conn.callsOf("session.active_list")).toHaveLength(5);
   });
 
+  it("shows a queue stuck behind a lost turn as idle, and as working once it can run", async () => {
+    const conn = new FakeHermesConnection("default");
+    const { adapter, lookups } = makeAdapter({ default: conn });
+    let status = "starting";
+    let lost = true;
+    conn.onMethod("profiles.list", () => ({ profiles: [{ name: "default", model: "m" }] }));
+    conn.onMethod("session.list", () => ({ sessions: [] }));
+    conn.onMethod("session.active_list", () => ({ sessions: [{ id: "s", status }] }));
+    conn.onMethod("session.resume", () => ({
+      session_id: "s",
+      running: false,
+      pending: [
+        ...(lost ? [{ admission_id: "a", status: "unknown" }] : []),
+        { admission_id: "b", status: "queued" },
+      ],
+    }));
+    const running = async () => (await adapter.listAgents())[0]?.running;
+    expect(await running()).toBe(false);
+    expect(await running()).toBe(false);
+    // The verdict holds while nothing changes, so polling the roster does not resume every time.
+    expect(lookups).toHaveLength(1);
+    lost = false;
+    status = "working";
+    expect(await running()).toBe(true);
+    status = "starting";
+    expect(await running()).toBe(true);
+  });
+
   it("dates each agent by its newest listed session, not only the profile's last session", async () => {
     const conn = new FakeHermesConnection("default");
     const fresh = new FakeHermesConnection("fresh");
