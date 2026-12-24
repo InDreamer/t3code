@@ -2,6 +2,7 @@ import {
   PaError,
   WS_METHODS,
   type EnvironmentId,
+  type PaListBotsResult,
   type PaStreamEvent,
   type PaSubscribeSessionInput,
 } from "@t3tools/contracts";
@@ -14,7 +15,11 @@ import * as Stream from "effect/Stream";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
-import { subscribeDynamicWithInput, type EnvironmentUnaryRpcTag } from "../rpc/client.ts";
+import {
+  requestGuarded,
+  subscribeDynamicWithInput,
+  type EnvironmentUnaryRpcTag,
+} from "../rpc/client.ts";
 import { followStreamInEnvironment } from "../state/environmentStreams.ts";
 import { createEnvironmentRpcCommand, provideAtomRuntime } from "../state/runtime.ts";
 
@@ -157,6 +162,20 @@ export function paSessionEvents(
   return { events, deliver };
 }
 
+const NO_PA_ENGINES: PaListBotsResult = { instances: [], bots: [] };
+
+/** One environment's Bots. A server built without them does not know the request: it has none. */
+export const listPaBots = Effect.fnUntraced(function* () {
+  return yield* requestGuarded(WS_METHODS.paListBots, {}).pipe(
+    Effect.catchDefect((defect) =>
+      (defect instanceof Error ? defect.message : defect) ===
+      `Unknown request tag: ${WS_METHODS.paListBots}`
+        ? Effect.succeed(NO_PA_ENGINES)
+        : Effect.die(defect),
+    ),
+  );
+});
+
 /** Personal agent RPCs for one client runtime, shared by web and mobile. */
 export function createPaEnvironmentCommands<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -165,7 +184,11 @@ export function createPaEnvironmentCommands<R, E>(
     createEnvironmentRpcCommand(runtime, { label: `environment-data:${tag}`, tag });
 
   return {
-    listBots: command(WS_METHODS.paListBots),
+    listBots: createEnvironmentRpcCommand(runtime, {
+      label: `environment-data:${WS_METHODS.paListBots}`,
+      tag: WS_METHODS.paListBots,
+      execute: listPaBots,
+    }),
     createBot: command(WS_METHODS.paCreateBot),
     updateBotMeta: command(WS_METHODS.paUpdateBotMeta),
     getBotModels: command(WS_METHODS.paGetBotModels),

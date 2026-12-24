@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   PaError,
+  type PaListBotsResult,
   type PaStreamEvent,
   type PaSubscribeSessionInput,
   WS_METHODS,
@@ -9,6 +10,7 @@ import { makeMethods } from "@effect/vitest";
 import { describe, expect, test } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -25,7 +27,7 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
-import { isPermanentPaFailure, paSessionEvents } from "./environment.ts";
+import { isPermanentPaFailure, listPaBots, paSessionEvents } from "./environment.ts";
 
 const it = makeMethods(test);
 
@@ -48,9 +50,11 @@ const snapshot = (resumeToken: string, snapshotRequired = false): PaStreamEvent 
 /** A supervisor whose one session answers each subscribe attempt with the next scripted stream. */
 const makeHarness = Effect.fn("TestPaEnvironment.makeHarness")(function* (
   attempts: ReadonlyArray<Stream.Stream<PaStreamEvent, PaError>>,
+  listBots: Effect.Effect<PaListBotsResult> = Effect.never,
 ) {
   const inputs = yield* Ref.make<ReadonlyArray<PaSubscribeSessionInput>>([]);
   const client = {
+    [WS_METHODS.paListBots]: () => listBots,
     [WS_METHODS.paSubscribeSession]: (input: PaSubscribeSessionInput) =>
       Stream.unwrap(
         Ref.modify(inputs, (seen) => [seen.length, [...seen, input]] as const).pipe(
@@ -78,6 +82,31 @@ const makeHarness = Effect.fn("TestPaEnvironment.makeHarness")(function* (
     retryNow: Effect.void,
   } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   return { inputs, supervisor };
+});
+
+describe("listPaBots", () => {
+  const list = (defect: string) =>
+    Effect.gen(function* () {
+      const { supervisor } = yield* makeHarness([], Effect.die(defect));
+      return yield* listPaBots().pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.exit,
+      );
+    });
+
+  it.effect("reads a server built without Bots as having none", () =>
+    Effect.gen(function* () {
+      expect(yield* list("Unknown request tag: pa.listBots")).toEqual(
+        Exit.succeed({ instances: [], bots: [] }),
+      );
+    }),
+  );
+
+  it.effect("still reports any other defect", () =>
+    Effect.gen(function* () {
+      expect(yield* list("roster crashed")).toEqual(Exit.die("roster crashed"));
+    }),
+  );
 });
 
 describe("paSessionEvents", () => {
