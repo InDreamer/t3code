@@ -138,6 +138,7 @@ const bot = {
   description: "",
   avatarColor: "#64748b",
   avatarShape: "circle" as const,
+  avatarStyle: "plush" as const,
   pinned: false,
   isDefault: false,
   model: null,

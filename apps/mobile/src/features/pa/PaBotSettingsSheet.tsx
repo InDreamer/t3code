@@ -1,11 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { CommonActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
-  isPaAvatarObsidian,
-  paAvatarColorOptions,
-  PA_AVATAR_SHAPES,
-} from "@t3tools/client-runtime/pa/avatar";
-import {
   changedPaConfigSections,
   filterToggleItems,
   findPaMinEnabledViolation,
@@ -20,6 +15,7 @@ import {
   EnvironmentId,
   paProfileDescription,
   type PaAvatarShape,
+  type PaAvatarStyle,
   type PaBotConfig,
   type PaBotSummary,
   type PaCapabilities,
@@ -28,7 +24,7 @@ import {
   type PaMutateScheduleInput,
   type PaSchedule,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState, type Dispatch, type SetStateAction } from "react";
 import { Keyboard, Pressable, View } from "react-native";
 
@@ -49,6 +45,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useMountedRef } from "../../lib/useMountedRef";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { BotAvatar } from "./BotAvatar";
+import { BotAvatarPicker } from "./BotAvatarPicker";
 import {
   paClient,
   paErrorMessage,
@@ -538,7 +535,6 @@ function PaBotSettings(props: {
   readonly capabilities: PaCapabilities | null;
 }) {
   const gt = useGT();
-  const messages = useMessages();
   const navigation = useNavigation();
   const { bot, environmentId } = props;
   const client = paClient(environmentId);
@@ -556,11 +552,13 @@ function PaBotSettings(props: {
   const [name, setName] = useState(bot.name);
   const [avatarColor, setAvatarColor] = useState(bot.avatarColor);
   const [avatarShape, setAvatarShape] = useState<PaAvatarShape>(bot.avatarShape);
+  const [avatarStyle, setAvatarStyle] = useState<PaAvatarStyle>(bot.avatarStyle);
   const [pinned, setPinned] = useState(bot.pinned);
   const [savedMeta, setSavedMeta] = useState({
     name: bot.name,
     avatarColor: bot.avatarColor,
     avatarShape: bot.avatarShape,
+    avatarStyle: bot.avatarStyle,
     pinned: bot.pinned,
   });
   const [config, setConfig] = useState<PaBotConfig | null>(null);
@@ -622,6 +620,7 @@ function PaBotSettings(props: {
     ...(nextName !== savedMeta.name ? { name: nextName } : {}),
     ...(avatarColor.toLowerCase() !== savedMeta.avatarColor.toLowerCase() ? { avatarColor } : {}),
     ...(avatarShape !== savedMeta.avatarShape ? { avatarShape } : {}),
+    ...(avatarStyle !== savedMeta.avatarStyle ? { avatarStyle } : {}),
     ...(pinned !== savedMeta.pinned ? { pinned } : {}),
   };
   const changedSections = changedPaConfigSections(sections, drafts);
@@ -654,7 +653,7 @@ function PaBotSettings(props: {
         await client.updateBotMeta({ botId: bot.botId, ...metaPatch });
         patchPaBot(environmentId, bot.botId, metaPatch);
         if (!mounted.current) return;
-        setSavedMeta({ name: nextName, avatarColor, avatarShape, pinned });
+        setSavedMeta({ name: nextName, avatarColor, avatarShape, avatarStyle, pinned });
         const submittedName = name;
         setName((current) => (current === submittedName ? nextName : current));
       }
@@ -755,6 +754,7 @@ function PaBotSettings(props: {
                 <BotAvatar
                   color={avatarColor}
                   shape={avatarShape}
+                  avatarStyle={avatarStyle}
                   size="lg"
                   starred={bot.isDefault}
                 />
@@ -781,58 +781,16 @@ function PaBotSettings(props: {
                   onValueChange={setPinned}
                 />
               </ListSection>
-              <View className="gap-2">
-                <FieldLabel>{gt("Avatar appearance")}</FieldLabel>
-                <View className="flex-row flex-wrap gap-2">
-                  {PA_AVATAR_SHAPES.map((item) => (
-                    <Pressable
-                      key={item.value}
-                      accessibilityRole="radio"
-                      accessibilityLabel={messages(item.label)}
-                      accessibilityState={{ checked: avatarShape === item.value }}
-                      disabled={!canEditMeta}
-                      onPress={() => setAvatarShape(item.value)}
-                      className={cn(
-                        "items-center gap-1 rounded-xl border px-2 py-1.5",
-                        avatarShape === item.value
-                          ? "border-primary bg-subtle"
-                          : "border-border-subtle",
-                      )}
-                    >
-                      <BotAvatar color={avatarColor} shape={item.value} size="sm" />
-                      <Text className="text-2xs text-foreground-muted">{messages(item.label)}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-                <View className="flex-row flex-wrap gap-2.5 pt-1">
-                  {paAvatarColorOptions(bot.avatarColor).map((swatch) => (
-                    <Pressable
-                      key={swatch.value}
-                      accessibilityRole="radio"
-                      accessibilityLabel={messages(swatch.label)}
-                      accessibilityState={{ checked: avatarColor.toLowerCase() === swatch.value }}
-                      disabled={!canEditMeta}
-                      onPress={() => setAvatarColor(swatch.value)}
-                      className={cn(
-                        "size-9 items-center justify-center rounded-full",
-                        avatarColor.toLowerCase() === swatch.value && "border-2 border-foreground",
-                      )}
-                    >
-                      <View
-                        className={cn(
-                          "size-7 rounded-full",
-                          isPaAvatarObsidian(swatch.value) && "bg-foreground",
-                        )}
-                        style={
-                          isPaAvatarObsidian(swatch.value)
-                            ? undefined
-                            : { backgroundColor: swatch.value }
-                        }
-                      />
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
+              <BotAvatarPicker
+                value={{ avatarColor, avatarShape, avatarStyle }}
+                savedColor={bot.avatarColor}
+                disabled={!canEditMeta}
+                onChange={(next) => {
+                  setAvatarColor(next.avatarColor);
+                  setAvatarShape(next.avatarShape);
+                  setAvatarStyle(next.avatarStyle);
+                }}
+              />
               {profileSections.map((section) => {
                 const draft = drafts[section.id];
                 if (section.kind === "document" && draft?.kind === "document") {

@@ -253,6 +253,18 @@
           ]
         }
       ]
+    },
+    {
+      "name": "Bloub bot avatars (adapted outlines and plush textures)",
+      "bundles": ["desktop", "mobile", "web"],
+      "license": "MIT",
+      "sourceUrl": "https://github.com/meowsora/bloub",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) 2026 Jérémy Perret", "Copyright (c) 2026 MeowSora"]
+        }
+      ]
     }
   ],
   "packageOverrides": [

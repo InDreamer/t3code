@@ -1,38 +1,48 @@
 import {
+  isPaAvatarObsidian,
+  PA_AVATAR_SIZE,
   PA_AVATAR_VIEWBOX,
   paAvatarAnimates,
+  paAvatarDrawing,
   paAvatarFrameTick,
-  paAvatarLayers,
-  paAvatarPalette,
+  sanitizePaAvatarColor,
   type PaAvatarTone,
 } from "@t3tools/client-runtime/pa/avatar";
-import type { PaAvatarShape } from "@t3tools/contracts";
-import { useId, useSyncExternalStore } from "react";
-import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { useReduceMotionEnabled } from "../../lib/appState";
-import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg";
+import type { PaAvatarShape, PaAvatarStyle } from "@t3tools/contracts";
+import { Image } from "expo-image";
+import { useSyncExternalStore } from "react";
+import { View } from "react-native";
+import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
+import { useReduceMotionEnabled } from "../../lib/appState";
+import { BOT_FUR } from "./botFur";
+
 const ThemedPath = withUniwind(Path);
+const ThemedImage = withUniwind(Image);
 
 const SIZES = { sm: 32, md: 44, lg: 80 } as const;
+const OFFLINE_OPACITY = 0.6;
 
 const STILL = () => () => {};
 const FIRST_FRAME = () => 0;
 
-const THEMED_TONES: Partial<Record<PaAvatarTone, { className: string; opacity: number }>> = {
-  warn: { className: "accent-warning-foreground", opacity: 1 },
-  success: { className: "accent-adaptive-emerald-600-400", opacity: 1 },
-  muted: { className: "accent-foreground-muted", opacity: 0.6 },
+const THEMED_TONES: Partial<Record<PaAvatarTone, string>> = {
+  warn: "accent-warning-foreground",
+  mark: "accent-screen",
+  success: "accent-adaptive-emerald-600-400",
 };
-const OBSIDIAN_OPACITY = {
-  light: { body: 0.75, glow: 0.55, glint: 0.4 },
-  dark: { body: 0.75, glow: 0.9, glint: 1 },
-} as const;
+
+const PLAIN_TONES: Partial<Record<PaAvatarTone, { fill: string; fillOpacity?: number }>> = {
+  eye: { fill: "#ffffff" },
+  shade: { fill: "#000000", fillOpacity: 0.25 },
+  crown: { fill: "#fbbf24" },
+};
 
 export function BotAvatar(props: {
   readonly color: string;
   readonly shape: PaAvatarShape;
+  readonly avatarStyle: PaAvatarStyle;
   readonly size?: keyof typeof SIZES;
   readonly online?: boolean;
   readonly running?: boolean;
@@ -42,7 +52,6 @@ export function BotAvatar(props: {
   /** The default Bot, drawn with a small crown. */
   readonly starred?: boolean;
 }) {
-  const { themeAppearance } = useAppearancePreferences();
   const dimension = SIZES[props.size ?? "md"];
   const status = {
     online: props.online ?? true,
@@ -57,45 +66,66 @@ export function BotAvatar(props: {
     animate ? paAvatarFrameTick.subscribe : STILL,
     animate ? paAvatarFrameTick.getSnapshot : FIRST_FRAME,
   );
-  const gradientId = `pa-avatar-${useId().replace(/[^\w-]/gu, "")}`;
-  const palette = paAvatarPalette(props.color);
+  const drawing = paAvatarDrawing(props.avatarStyle, props.shape, status, frame);
+  const obsidian = isPaAvatarObsidian(props.color);
+  const bodyClassName = drawing.offline
+    ? "accent-foreground-muted"
+    : obsidian
+      ? "accent-foreground"
+      : null;
+  const bodyColor = sanitizePaAvatarColor(props.color);
+  const bodyPath = (key: string, d: string, opacity?: number) =>
+    bodyClassName ? (
+      <ThemedPath
+        key={key}
+        d={d}
+        colorClassName={bodyClassName}
+        fill="currentColor"
+        fillOpacity={opacity}
+      />
+    ) : (
+      <Path key={key} d={d} fill={bodyColor} />
+    );
+  const { fur } = drawing;
+  const unit = dimension / PA_AVATAR_SIZE;
+  const furStyle = fur && {
+    position: "absolute" as const,
+    left: fur.x * unit,
+    top: fur.y * unit,
+    width: fur.size * unit,
+    height: fur.size * unit,
+    opacity: drawing.offline ? OFFLINE_OPACITY : 1,
+  };
 
   return (
-    <Svg width={dimension} height={dimension} viewBox={PA_AVATAR_VIEWBOX} style={{ flexShrink: 0 }}>
-      {palette ? (
-        <Defs>
-          <LinearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={palette.top} />
-            <Stop offset="1" stopColor={palette.bottom} />
-          </LinearGradient>
-        </Defs>
-      ) : null}
-      {paAvatarLayers(props.shape, status, frame).map((layer) => {
-        const themed = THEMED_TONES[layer.tone];
-        if (themed || !palette) {
-          const opacity =
-            themed?.opacity ??
-            OBSIDIAN_OPACITY[themeAppearance][
-              layer.tone === "glow" || layer.tone === "glint" ? layer.tone : "body"
-            ];
-          return (
-            <ThemedPath
-              key={layer.tone}
-              d={layer.d}
-              colorClassName={themed?.className ?? "accent-foreground"}
-              fill="currentColor"
-              fillOpacity={opacity}
+    <View style={{ width: dimension, height: dimension, flexShrink: 0 }}>
+      {furStyle ? (
+        <>
+          {bodyClassName ? (
+            <ThemedImage
+              source={BOT_FUR[props.shape].mask}
+              style={furStyle}
+              tintColorClassName={bodyClassName}
             />
+          ) : (
+            <Image source={BOT_FUR[props.shape].mask} style={furStyle} tintColor={bodyColor} />
+          )}
+          <Image source={BOT_FUR[props.shape].shade} style={furStyle} />
+        </>
+      ) : null}
+      <Svg width={dimension} height={dimension} viewBox={PA_AVATAR_VIEWBOX}>
+        {fur ? null : bodyPath("body", drawing.body, drawing.offline ? OFFLINE_OPACITY : 1)}
+        {drawing.layers.map((layer) => {
+          if (layer.tone === "body") return bodyPath(layer.d, layer.d);
+          const themed =
+            layer.tone === "eye" && obsidian ? "accent-screen" : THEMED_TONES[layer.tone];
+          return themed ? (
+            <ThemedPath key={layer.d} d={layer.d} colorClassName={themed} fill="currentColor" />
+          ) : (
+            <Path key={layer.d} d={layer.d} {...PLAIN_TONES[layer.tone]} />
           );
-        }
-        const fill =
-          layer.tone === "body"
-            ? `url(#${gradientId})`
-            : layer.tone === "glow"
-              ? palette.glow
-              : palette.glint;
-        return <Path key={layer.tone} d={layer.d} fill={fill} />;
-      })}
-    </Svg>
+        })}
+      </Svg>
+    </View>
   );
 }

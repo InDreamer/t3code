@@ -202,6 +202,7 @@ export function PaBotsSidebarContent() {
                       <BotAvatar
                         color={bot.avatarColor}
                         shape={bot.avatarShape}
+                        avatarStyle={bot.avatarStyle}
                         size="md"
                         online={bot.online}
                         running={bot.running}
@@ -276,6 +277,7 @@ export function PaBotsSidebarContent() {
                       <BotAvatar
                         color={bot.avatarColor}
                         shape={bot.avatarShape}
+                        avatarStyle={bot.avatarStyle}
                         size="sm"
                         online={bot.online}
                         running={bot.running}

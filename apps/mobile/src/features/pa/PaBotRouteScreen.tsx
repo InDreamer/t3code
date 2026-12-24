@@ -509,6 +509,7 @@ function PaBotRoute({
                   <BotAvatar
                     color={bot.avatarColor}
                     shape={bot.avatarShape}
+                    avatarStyle={bot.avatarStyle}
                     size="lg"
                     online={bot.online && connected}
                     running={view.running}

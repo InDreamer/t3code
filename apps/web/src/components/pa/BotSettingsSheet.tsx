@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   paProfileDescription,
   type PaAvatarShape,
+  type PaAvatarStyle,
   type PaBotConfig,
   type PaBotSummary,
   type PaCapabilities,
@@ -9,7 +10,7 @@ import {
   type PaConfigSectionValue,
   type PaSchedule,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronLeftIcon,
@@ -52,12 +53,8 @@ import { Sheet, SheetDescription, SheetHeader, SheetPopup, SheetTitle } from "..
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { PaNativeSelect } from "./PaNativeSelect";
-import {
-  isPaAvatarObsidian,
-  paAvatarColorOptions,
-  PA_AVATAR_SHAPES,
-} from "@t3tools/client-runtime/pa/avatar";
 import { BotAvatar } from "./BotAvatar";
+import { BotAvatarPicker } from "./BotAvatarPicker";
 import {
   paApi,
   paErrorMessage,
@@ -390,7 +387,6 @@ function BotSettingsBody({
   readonly onSaved: (patch?: Partial<PaBotSummary>) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const environmentId = usePrimaryEnvironmentId();
   const canEditMeta = useAtomValue(paUpdateMetaPermissionAtom(environmentId));
   const canEditConfig = useAtomValue(paPatchConfigPermissionAtom(environmentId));
@@ -419,11 +415,13 @@ function BotSettingsBody({
   const [name, setName] = useState(bot.name);
   const [avatarColor, setAvatarColor] = useState(bot.avatarColor);
   const [avatarShape, setAvatarShape] = useState<PaAvatarShape>(bot.avatarShape);
+  const [avatarStyle, setAvatarStyle] = useState<PaAvatarStyle>(bot.avatarStyle);
   const [pinned, setPinned] = useState(bot.pinned);
   const [savedMeta, setSavedMeta] = useState({
     name: bot.name,
     avatarColor: bot.avatarColor,
     avatarShape: bot.avatarShape,
+    avatarStyle: bot.avatarStyle,
     pinned: bot.pinned,
   });
 
@@ -488,6 +486,7 @@ function BotSettingsBody({
             ? { avatarColor }
             : {}),
           ...(avatarShape !== savedMeta.avatarShape ? { avatarShape } : {}),
+          ...(avatarStyle !== savedMeta.avatarStyle ? { avatarStyle } : {}),
           ...(pinned !== savedMeta.pinned ? { pinned } : {}),
         };
     const changedSections = changedPaConfigSections(sections, drafts);
@@ -513,7 +512,7 @@ function BotSettingsBody({
     try {
       if (Object.keys(metaPatch).length > 0) {
         await paApi.updateBotMeta({ botId: bot.botId, ...metaPatch });
-        setSavedMeta({ name: nextName, avatarColor, avatarShape, pinned });
+        setSavedMeta({ name: nextName, avatarColor, avatarShape, avatarStyle, pinned });
         const submittedName = name;
         setName((current) => (current === submittedName ? nextName : current));
         onSaved(metaPatch);
@@ -609,7 +608,13 @@ function BotSettingsBody({
       <div className="border-b border-border/60 pt-safe">
         <SheetHeader>
           <div className="flex items-center gap-3 pr-8">
-            <BotAvatar color={avatarColor} shape={avatarShape} size="sm" starred={bot.isDefault} />
+            <BotAvatar
+              color={avatarColor}
+              shape={avatarShape}
+              avatarStyle={avatarStyle}
+              size="sm"
+              starred={bot.isDefault}
+            />
             <div className="min-w-0 flex-1">
               <SheetTitle>
                 <span className="block truncate text-base">{name || bot.name}</span>
@@ -700,58 +705,16 @@ function BotSettingsBody({
                 <Switch disabled={!canEditMeta} checked={pinned} onCheckedChange={setPinned} />
               </div>
 
-              <div className="space-y-2">
-                <Label>
-                  <T>Avatar appearance</T>
-                </Label>
-                <div className="flex flex-wrap gap-1.5">
-                  {PA_AVATAR_SHAPES.map((item) => (
-                    <button
-                      key={item.value}
-                      type="button"
-                      disabled={!canEditMeta}
-                      onClick={() => setAvatarShape(item.value)}
-                      className={cn(
-                        "flex items-center gap-1 rounded-lg border px-2 py-1 text-xs",
-                        avatarShape === item.value
-                          ? "border-primary bg-primary/10 text-foreground"
-                          : "border-border/60 text-muted-foreground hover:bg-muted/40",
-                      )}
-                    >
-                      <BotAvatar
-                        color={avatarColor}
-                        shape={item.value}
-                        size="sm"
-                        className="size-5"
-                      />
-                      <span>{m(item.label)}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {paAvatarColorOptions(bot.avatarColor).map((swatch) => (
-                    <button
-                      key={swatch.value}
-                      type="button"
-                      aria-pressed={avatarColor.toLowerCase() === swatch.value}
-                      aria-label={m(swatch.label)}
-                      disabled={!canEditMeta}
-                      onClick={() => setAvatarColor(swatch.value)}
-                      className={cn(
-                        "size-6 rounded-full pointer-coarse:size-8",
-                        isPaAvatarObsidian(swatch.value) && "bg-foreground",
-                        avatarColor.toLowerCase() === swatch.value &&
-                          "ring-2 ring-foreground ring-offset-2 ring-offset-background",
-                      )}
-                      style={
-                        isPaAvatarObsidian(swatch.value)
-                          ? undefined
-                          : { backgroundColor: swatch.value }
-                      }
-                    />
-                  ))}
-                </div>
-              </div>
+              <BotAvatarPicker
+                value={{ avatarColor, avatarShape, avatarStyle }}
+                savedColor={bot.avatarColor}
+                disabled={!canEditMeta}
+                onChange={(next) => {
+                  setAvatarColor(next.avatarColor);
+                  setAvatarShape(next.avatarShape);
+                  setAvatarStyle(next.avatarStyle);
+                }}
+              />
 
               {profileSections.map((section) => {
                 const draft = drafts[section.id];

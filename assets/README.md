@@ -65,3 +65,12 @@ is instead rendered from the same Icon Composer SVG sources by `vp run icons:exp
 
 Rerun the export after changing a layer SVG. `android-icon-mark.png` remains a flat silhouette for
 Android's monochrome themed icon.
+
+## Bot fur
+
+`bot-fur` holds two 240px images per plush Bot avatar shape, adapted from the gray body textures in [Bloub](https://github.com/meowsora/bloub) (MIT):
+
+- `<shape>-mask.webp` is the fur's silhouette. Clients fill it with the Bot's color.
+- `<shape>-shade.webp` is a black and white overlay with the light and dark strands, so one pair works for any color.
+
+Both are cropped to 2.5 body radii around the center, which `packages/client-runtime/src/pa/avatar.ts` relies on to line them up with the flat outlines. Take new textures only from the MIT-licensed `@meowsora/bloub` packages: other Bloub forks publish plush art under a noncommercial license.

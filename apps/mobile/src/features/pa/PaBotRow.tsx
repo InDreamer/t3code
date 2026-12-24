@@ -103,6 +103,7 @@ export const PaBotRow = memo(function PaBotRow(props: {
           <BotAvatar
             color={bot.avatarColor}
             shape={bot.avatarShape}
+            avatarStyle={bot.avatarStyle}
             size={props.sidebar ? "sm" : "md"}
             online={bot.online}
             visible={props.visible && inViewport}

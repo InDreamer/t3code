@@ -27,6 +27,7 @@ export function reconcilePaRoster(previous: ReadonlyArray<PaBotSummary>, result:
           name: saved.name,
           avatarColor: saved.avatarColor,
           avatarShape: saved.avatarShape,
+          avatarStyle: saved.avatarStyle,
           pinned: saved.pinned,
           description: saved.description,
           model: saved.model,

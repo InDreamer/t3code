@@ -36,7 +36,13 @@ describe("PaStore", () => {
     const raw = JSON.stringify({
       version: 1,
       bots: {
-        "hermes:a": { displayName: "A", pinned: "yes", lastReadAt: 5, avatarShape: "hexagon" },
+        "hermes:a": {
+          displayName: "A",
+          pinned: "yes",
+          lastReadAt: 5,
+          avatarShape: "blob",
+          avatarStyle: "clay",
+        },
         "hermes:b": "not an object",
       },
     });

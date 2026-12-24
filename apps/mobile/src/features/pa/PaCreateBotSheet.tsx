@@ -1,13 +1,7 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import {
-  isPaAvatarObsidian,
-  PA_AVATAR_COLORS,
-  PA_AVATAR_SHAPES,
-  PA_DEFAULT_AVATAR,
-} from "@t3tools/client-runtime/pa/avatar";
+import { PA_DEFAULT_AVATAR } from "@t3tools/client-runtime/pa/avatar";
 import { derivePaAgentSlug } from "@t3tools/client-runtime/pa/roster";
-import type { PaAvatarShape } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 
@@ -25,6 +19,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useMountedRef } from "../../lib/useMountedRef";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { BotAvatar } from "./BotAvatar";
+import { BotAvatarPicker, type BotAvatarChoice } from "./BotAvatarPicker";
 import { paClient, paErrorMessage } from "./paApi";
 import { addPaBot, refreshPaRoster, usePaCreateOptions } from "./paRosterStore";
 
@@ -35,7 +30,6 @@ export function PaCreateBotSheet({
   route,
 }: StaticScreenProps<{ readonly environmentId?: string } | undefined>) {
   const gt = useGT();
-  const messages = useMessages();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const { engines, environments } = usePaCreateOptions();
@@ -61,8 +55,11 @@ export function PaCreateBotSheet({
   const [agentRef, setAgentRef] = useState("");
   const [description, setDescription] = useState("");
   const [instructions, setInstructions] = useState("");
-  const [avatarColor, setAvatarColor] = useState<string>(PA_DEFAULT_AVATAR.color);
-  const [avatarShape, setAvatarShape] = useState<PaAvatarShape>(PA_DEFAULT_AVATAR.shape);
+  const [avatar, setAvatar] = useState<BotAvatarChoice>({
+    avatarColor: PA_DEFAULT_AVATAR.color,
+    avatarShape: PA_DEFAULT_AVATAR.shape,
+    avatarStyle: PA_DEFAULT_AVATAR.style,
+  });
   const [pinned, setPinned] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -89,8 +86,7 @@ export function PaCreateBotSheet({
         name: name.trim() || slug,
         description: description.trim(),
         ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
-        avatarColor,
-        avatarShape,
+        ...avatar,
         pinned,
       })
       .catch((cause: unknown) => {
@@ -159,7 +155,12 @@ export function PaCreateBotSheet({
           {selected ? (
             <>
               <View className="flex-row items-center gap-4 rounded-2xl border border-border-subtle bg-card p-3">
-                <BotAvatar color={avatarColor} shape={avatarShape} size="md" />
+                <BotAvatar
+                  color={avatar.avatarColor}
+                  shape={avatar.avatarShape}
+                  avatarStyle={avatar.avatarStyle}
+                  size="md"
+                />
                 <View className="min-w-0 flex-1">
                   <Text className="text-sm font-t3-medium text-foreground" numberOfLines={1}>
                     {name.trim() || slug || gt("New bot")}
@@ -279,54 +280,11 @@ export function PaCreateBotSheet({
                   onValueChange={setPinned}
                 />
               </ListSection>
-              <View className="gap-2">
-                <Text className="px-1 text-xs font-t3-medium text-foreground-muted">
-                  <T>Avatar appearance</T>
-                </Text>
-                <View className="flex-row flex-wrap gap-2">
-                  {PA_AVATAR_SHAPES.map((item) => (
-                    <Pressable
-                      key={item.value}
-                      accessibilityRole="radio"
-                      accessibilityLabel={messages(item.label)}
-                      accessibilityState={{ checked: avatarShape === item.value }}
-                      onPress={() => setAvatarShape(item.value)}
-                      className={cn(
-                        "items-center gap-1 rounded-xl border px-2 py-1.5",
-                        avatarShape === item.value
-                          ? "border-primary bg-subtle"
-                          : "border-border-subtle",
-                      )}
-                    >
-                      <BotAvatar color={avatarColor} shape={item.value} size="sm" />
-                      <Text className="text-2xs text-foreground-muted">{messages(item.label)}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-                <View className="flex-row flex-wrap gap-2.5 pt-1">
-                  {PA_AVATAR_COLORS.map(({ value: color, label }) => (
-                    <Pressable
-                      key={color}
-                      accessibilityRole="radio"
-                      accessibilityLabel={messages(label)}
-                      accessibilityState={{ checked: avatarColor === color }}
-                      onPress={() => setAvatarColor(color)}
-                      className={cn(
-                        "size-9 items-center justify-center rounded-full",
-                        avatarColor === color && "border-2 border-foreground",
-                      )}
-                    >
-                      <View
-                        className={cn(
-                          "size-7 rounded-full",
-                          isPaAvatarObsidian(color) && "bg-foreground",
-                        )}
-                        style={isPaAvatarObsidian(color) ? undefined : { backgroundColor: color }}
-                      />
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
+              <BotAvatarPicker
+                value={avatar}
+                savedColor={PA_DEFAULT_AVATAR.color}
+                onChange={setAvatar}
+              />
             </>
           ) : null}
         </NativeScrollView>

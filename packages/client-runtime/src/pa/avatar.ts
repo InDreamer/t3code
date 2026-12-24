@@ -1,6 +1,6 @@
 // @effect-diagnostics globalDate:off - Animation clock for React hooks, outside an Effect runtime.
 
-import type { PaAvatarShape } from "@t3tools/contracts";
+import type { PaAvatarShape, PaAvatarStyle } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 import { type ClockStore, makeTickStore } from "../clock.ts";
@@ -19,18 +19,30 @@ export const PA_AVATAR_COLORS = [
   { label: msg("Crimson"), value: "#ef4444" },
 ] as const;
 
-// Stored keys predate these designs; the keys stay so saved Bots keep their avatar.
+export const PA_AVATAR_STYLES = [
+  { label: msg("Plush", { $context: "bot avatar style" }), value: "plush" },
+  { label: msg("Flat", { $context: "bot avatar style" }), value: "flat" },
+] as const satisfies ReadonlyArray<{ readonly label: string; readonly value: PaAvatarStyle }>;
+
 export const PA_AVATAR_SHAPES = [
-  { label: msg("Terminal Core", { $context: "bot avatar shape" }), value: "blob" },
-  { label: msg("Twin-Ear", { $context: "bot avatar shape" }), value: "pumpkin" },
-  { label: msg("Four-Spark", { $context: "bot avatar shape" }), value: "drop" },
-  { label: msg("Cyber Visor", { $context: "bot avatar shape" }), value: "pill" },
-  { label: msg("Hollow Iris", { $context: "bot avatar shape" }), value: "circle" },
-  { label: msg("Symbiote Drift", { $context: "bot avatar shape" }), value: "cloud" },
+  { label: msg("Circle", { $context: "bot avatar shape" }), value: "circle" },
+  { label: msg("Squircle", { $context: "bot avatar shape" }), value: "squircle" },
+  { label: msg("Square", { $context: "bot avatar shape" }), value: "square" },
+  { label: msg("Capsule", { $context: "bot avatar shape" }), value: "capsule" },
+  { label: msg("Triangle", { $context: "bot avatar shape" }), value: "triangle" },
+  { label: msg("Diamond", { $context: "bot avatar shape" }), value: "diamond" },
+  { label: msg("Pentagon", { $context: "bot avatar shape" }), value: "pentagon" },
+  { label: msg("Hexagon", { $context: "bot avatar shape" }), value: "hexagon" },
+  { label: msg("Pebble", { $context: "bot avatar shape" }), value: "pebble" },
+  { label: msg("Droplet", { $context: "bot avatar shape" }), value: "droplet" },
+  { label: msg("Cloud", { $context: "bot avatar shape" }), value: "cloud" },
+  { label: msg("Ghost", { $context: "bot avatar shape" }), value: "ghost" },
+  { label: msg("Jellyfish", { $context: "bot avatar shape" }), value: "jellyfish" },
+  { label: msg("Octopus", { $context: "bot avatar shape" }), value: "octopus" },
 ] as const satisfies ReadonlyArray<{ readonly label: string; readonly value: PaAvatarShape }>;
 
 /** What a new Bot starts with in the create form. */
-export const PA_DEFAULT_AVATAR = { color: "#14b8a6", shape: "blob" } as const;
+export const PA_DEFAULT_AVATAR = { color: "#14b8a6", shape: "squircle", style: "plush" } as const;
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -49,168 +61,6 @@ export function paAvatarColorOptions(storedColor: string) {
 export function isPaAvatarObsidian(color: string): boolean {
   return sanitizePaAvatarColor(color).toLowerCase() === PA_AVATAR_OBSIDIAN;
 }
-
-function mixHex(color: string, target: number, amount: number): string {
-  const value = Number.parseInt(color.slice(1), 16);
-  const channel = (shift: number) => {
-    const c = (value >> shift) & 0xff;
-    return Math.round(c + (target - c) * amount)
-      .toString(16)
-      .padStart(2, "0");
-  };
-  return `#${channel(16)}${channel(8)}${channel(0)}`;
-}
-
-/** Fills for a chromatic avatar; `null` for Obsidian, which each client draws in theme colors. */
-export function paAvatarPalette(color: string): {
-  readonly top: string;
-  readonly bottom: string;
-  readonly glow: string;
-  readonly glint: string;
-} | null {
-  if (isPaAvatarObsidian(color)) return null;
-  const base = sanitizePaAvatarColor(color);
-  return {
-    top: mixHex(base, 255, 0.16),
-    bottom: mixHex(base, 0, 0.16),
-    glow: mixHex(base, 255, 0.28),
-    glint: mixHex(base, 255, 0.45),
-  };
-}
-
-// Pixel avatars: a 16×16 mask centered on a 20×20 grid, leaving a margin for badges and motion.
-
-export const PA_AVATAR_GRID = 20;
-export const PA_AVATAR_VIEWBOX = `0 0 ${PA_AVATAR_GRID} ${PA_AVATAR_GRID}`;
-/** Working motion loops over this many frames. */
-export const PA_AVATAR_WORKING_FRAMES = 8;
-const PA_AVATAR_FRAME_MS = 180;
-
-export const paAvatarFrameTick: ClockStore<number> = makeTickStore(
-  () => Math.floor(Date.now() / PA_AVATAR_FRAME_MS) % PA_AVATAR_WORKING_FRAMES,
-  PA_AVATAR_FRAME_MS,
-);
-
-function workingFrame(mode: Mode, tick: number): number {
-  if (mode !== "working" || !Number.isFinite(tick)) return 0;
-  const frame = Math.trunc(tick) % PA_AVATAR_WORKING_FRAMES;
-  return frame < 0 ? frame + PA_AVATAR_WORKING_FRAMES : frame;
-}
-
-const MASK_OFFSET = 2;
-
-const MASKS: Readonly<Record<PaAvatarShape, ReadonlyArray<string>>> = {
-  blob: [
-    "................",
-    "..############..",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    "..############..",
-    "................",
-    "................",
-  ],
-  pumpkin: [
-    ".##..........##.",
-    ".###........###.",
-    ".####......####.",
-    ".#####....#####.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    ".##############.",
-    "..############..",
-    "...##########...",
-    "....########....",
-    "................",
-    "................",
-    "................",
-  ],
-  drop: [
-    ".......##.......",
-    "......####......",
-    "......####......",
-    ".....######.....",
-    "....########....",
-    "...##########...",
-    ".##############.",
-    "################",
-    "################",
-    ".##############.",
-    "...##########...",
-    "....########....",
-    ".....######.....",
-    "......####......",
-    "......####......",
-    ".......##.......",
-  ],
-  pill: [
-    "................",
-    "................",
-    "................",
-    "..############..",
-    ".##############.",
-    "################",
-    "################",
-    "################",
-    "################",
-    "################",
-    "################",
-    ".##############.",
-    "..############..",
-    "................",
-    "................",
-    "................",
-  ],
-  circle: [
-    ".....######.....",
-    "...##########...",
-    "..############..",
-    ".#####....#####.",
-    ".####......####.",
-    "####........####",
-    "####........####",
-    "####........####",
-    "####........####",
-    "####........####",
-    "####........####",
-    ".####......####.",
-    ".#####....#####.",
-    "..############..",
-    "...##########...",
-    ".....######.....",
-  ],
-  cloud: [
-    "....########....",
-    "..############..",
-    ".##############.",
-    ".##############.",
-    "################",
-    "################",
-    "################",
-    "################",
-    "################",
-    "################",
-    ".###..####..###.",
-    ".###..####..###.",
-    ".##....##....##.",
-    ".##....##....##.",
-    "..#....##....#..",
-    "................",
-  ],
-};
-
-export type PaAvatarTone = "body" | "glow" | "glint" | "warn" | "success" | "muted";
 
 /** What the avatar shows; each client maps its Bot fields onto this. */
 export interface PaAvatarStatus {
@@ -233,405 +83,334 @@ function resolveMode(status: PaAvatarStatus): Mode {
   return "online";
 }
 
-/** The corner dot: amber while a turn runs or waits on the user, green once a finished turn is unread. */
-function statusDotTone(status: PaAvatarStatus): PaAvatarTone | null {
-  if (status.online !== false && (status.working || status.awaiting)) return "warn";
-  return status.unread ? "success" : null;
-}
-
 /** Whether this status moves; only working avatars do, and only while not awaiting or offline. */
 export function paAvatarAnimates(status: PaAvatarStatus): boolean {
   return resolveMode(status) === "working";
 }
 
-const key = (x: number, y: number) => y * PA_AVATAR_GRID + x;
-const inGrid = (x: number, y: number) =>
-  x >= 0 && x < PA_AVATAR_GRID && y >= 0 && y < PA_AVATAR_GRID;
+/** Working motion loops over this many frames. */
+export const PA_AVATAR_WORKING_FRAMES = 8;
+const PA_AVATAR_FRAME_MS = 180;
 
-interface Mask {
-  readonly body: ReadonlySet<number>;
-  readonly cx: number;
+export const paAvatarFrameTick: ClockStore<number> = makeTickStore(
+  () => Math.floor(Date.now() / PA_AVATAR_FRAME_MS) % PA_AVATAR_WORKING_FRAMES,
+  PA_AVATAR_FRAME_MS,
+);
+
+function workingFrame(mode: Mode, tick: number): number {
+  if (mode !== "working" || !Number.isFinite(tick)) return 0;
+  const frame = Math.trunc(tick) % PA_AVATAR_WORKING_FRAMES;
+  return frame < 0 ? frame + PA_AVATAR_WORKING_FRAMES : frame;
+}
+
+interface Outline {
+  /**
+   * Distances from the center, in thousandths of the body radius, clockwise from the right. Coarser
+   * steps leave visible corners on large flat avatars.
+   */
+  readonly radii: string;
+  /** Centers of the left and right eye, in hundredths of the body radius. */
+  readonly eyes: readonly [readonly [number, number], readonly [number, number]];
+}
+
+// Outlines and eye positions come from Bloub (MIT): https://github.com/meowsora/bloub
+// The fur in assets/bot-fur is cut to the same outlines, so the two must change together.
+const OUTLINES: Readonly<Record<PaAvatarShape, Outline>> = {
+  circle: {
+    radii:
+      "1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000 1000",
+    eyes: [
+      [-17, -9],
+      [37, -13],
+    ],
+  },
+  squircle: {
+    radii:
+      "959 964 978 1001 1032 1070 1108 1138 1150 1138 1108 1070 1032 1001 978 964 959 964 978 1001 1032 1070 1108 1138 1150 1138 1108 1070 1032 1001 978 964 959 964 978 1001 1032 1070 1108 1138 1150 1138 1108 1070 1032 1001 978 964 959 964 978 1001 1032 1070 1108 1138 1150 1138 1108 1070 1032 1001 978 964",
+    eyes: [
+      [-19, -10],
+      [38, -14],
+    ],
+  },
+  square: {
+    radii:
+      "919 923 937 960 995 1042 1105 1176 1200 1176 1105 1042 995 960 937 923 919 923 937 960 995 1042 1105 1176 1200 1176 1105 1042 995 960 937 923 919 923 937 960 995 1042 1105 1176 1200 1176 1105 1042 995 960 937 923 919 923 937 960 995 1042 1105 1176 1200 1176 1105 1042 995 960 937 923",
+    eyes: [
+      [-18, -10],
+      [37, -13],
+    ],
+  },
+  capsule: {
+    radii:
+      "1040 1036 1026 1009 987 958 923 884 841 795 746 703 671 648 632 623 620 623 632 648 671 703 746 795 841 884 923 958 987 1009 1026 1036 1040 1036 1026 1009 987 958 923 884 841 795 746 703 671 648 632 623 620 623 632 648 671 703 746 795 841 884 923 958 987 1009 1026 1036",
+    eyes: [
+      [-17, -9],
+      [37, -13],
+    ],
+  },
+  triangle: {
+    radii:
+      "843 898 971 1048 1097 1117 1114 1083 1025 944 878 828 790 763 744 734 730 734 744 763 790 828 878 944 1025 1083 1114 1117 1097 1048 971 898 843 801 771 750 736 730 732 740 756 780 814 860 920 999 1068 1106 1120 1106 1068 999 920 860 814 780 756 740 732 730 736 750 771 801",
+    eyes: [
+      [-13, -7],
+      [28, -10],
+    ],
+  },
+  diamond: {
+    radii:
+      "1140 1124 1075 1014 968 934 911 898 894 898 911 934 968 1014 1075 1124 1140 1124 1075 1014 968 934 911 898 894 898 911 934 968 1014 1075 1124 1140 1124 1075 1014 968 934 911 898 894 898 911 934 968 1014 1075 1124 1140 1124 1075 1014 968 934 911 898 894 898 911 934 968 1014 1075 1124",
+    eyes: [
+      [-16, -9],
+      [37, -13],
+    ],
+  },
+  pentagon: {
+    radii:
+      "975 949 934 927 930 942 963 996 1040 1074 1077 1050 1004 969 945 932 927 932 945 969 1004 1050 1077 1074 1040 996 963 942 930 927 934 949 975 1012 1058 1079 1070 1031 988 958 939 929 928 936 954 981 1021 1065 1080 1065 1021 981 954 936 928 929 939 958 988 1031 1070 1079 1058 1012",
+    eyes: [
+      [-18, -9],
+      [40, -14],
+    ],
+  },
+  hexagon: {
+    radii:
+      "1040 1025 988 961 944 936 938 948 969 1000 1033 1038 1013 978 954 940 935 940 954 978 1013 1038 1033 1000 969 948 938 936 944 961 988 1025 1040 1025 988 961 944 936 938 948 969 1000 1033 1038 1013 978 954 940 935 940 954 978 1013 1038 1033 1000 969 948 938 936 944 961 988 1025",
+    eyes: [
+      [-16, -9],
+      [36, -13],
+    ],
+  },
+  pebble: {
+    radii:
+      "977 961 946 932 919 908 900 894 890 888 888 889 891 893 895 897 899 900 902 904 908 912 918 925 934 944 955 967 979 990 999 1006 1009 1009 1005 996 984 968 949 928 906 886 867 851 839 831 830 833 842 856 874 894 916 939 961 980 997 1009 1017 1020 1018 1013 1003 991",
+    eyes: [
+      [-17, -9],
+      [38, -13],
+    ],
+  },
+  droplet: {
+    radii:
+      "615 644 674 704 735 766 795 825 852 877 900 920 936 950 960 965 968 965 960 950 936 920 900 877 852 825 795 766 735 704 674 644 615 588 566 551 542 538 539 546 558 577 602 637 683 743 824 935 1040 935 824 743 683 637 602 577 558 546 539 538 542 551 566 588",
+    eyes: [
+      [-9, -5],
+      [20, -7],
+    ],
+  },
+  cloud: {
+    radii:
+      "916 950 976 992 999 996 983 961 929 889 840 859 875 887 894 898 897 892 883 869 852 835 884 927 963 990 1009 1019 1020 1013 996 972 939 898 851 796 777 806 830 847 858 862 859 850 835 813 785 752 714 671 656 697 734 764 788 806 818 822 819 810 794 771 820 872",
+    eyes: [
+      [-14, -7],
+      [30, -10],
+    ],
+  },
+  ghost: {
+    radii:
+      "784 788 799 819 848 889 943 1027 1082 1100 1084 1029 908 805 867 900 911 900 867 805 908 1029 1084 1100 1082 1027 943 889 848 819 799 788 784 788 798 810 821 832 843 853 862 871 879 886 891 896 899 901 901 901 899 896 891 886 879 871 862 853 843 832 821 810 798 788",
+    eyes: [
+      [-14, -8],
+      [30, -11],
+    ],
+  },
+  jellyfish: {
+    radii:
+      "1042 1047 1063 1089 1100 1076 978 841 827 781 668 651 663 660 641 604 541 604 641 660 663 651 668 781 827 841 978 1076 1100 1089 1063 1047 1042 996 973 951 929 908 889 870 853 838 824 813 804 796 791 788 787 788 791 796 804 813 824 838 853 870 889 908 929 951 973 996",
+    eyes: [
+      [-16, -8],
+      [35, -12],
+    ],
+  },
+  octopus: {
+    radii:
+      "749 732 715 964 1067 1100 1088 1025 698 747 810 840 846 827 780 684 592 684 780 827 846 840 810 747 698 1025 1088 1100 1067 964 715 732 749 767 785 803 820 838 854 870 885 899 911 922 931 938 943 947 948 947 943 938 931 922 911 899 885 870 854 838 820 803 785 767",
+    eyes: [
+      [-14, -8],
+      [30, -11],
+    ],
+  },
+};
+
+export const PA_AVATAR_SIZE = 20;
+export const PA_AVATAR_VIEWBOX = `0 0 ${PA_AVATAR_SIZE} ${PA_AVATAR_SIZE}`;
+
+/** Fur images span this many body radii, centered on the body. */
+const FUR_SPAN = 2.5;
+
+interface Pose {
   readonly cy: number;
-  readonly top: number;
+  readonly radius: number;
 }
+const CENTER_X = PA_AVATAR_SIZE / 2;
+const REST: Pose = { cy: 10.4, radius: 8 };
+/** Smaller and lower, leaving room for the dots overhead. */
+const WORKING: Pose = { cy: 11.6, radius: 7 };
 
-const maskCache = new Map<PaAvatarShape, Mask>();
+const round = (value: number) => Math.round(value * 100) / 100;
+const at = (x: number, y: number) => `${round(x)} ${round(y)}`;
 
-function maskFor(shape: PaAvatarShape): Mask {
-  const cached = maskCache.get(shape);
-  if (cached) return cached;
-  const body = new Set<number>();
-  let sx = 0;
-  let sy = 0;
-  let top = PA_AVATAR_GRID;
-  (MASKS[shape] ?? MASKS.blob).forEach((row, gy) => {
-    for (let gx = 0; gx < row.length; gx++) {
-      if (row[gx] !== "#") continue;
-      const x = gx + MASK_OFFSET;
-      const y = gy + MASK_OFFSET;
-      body.add(key(x, y));
-      sx += x;
-      sy += y;
-      top = Math.min(top, y);
-    }
+function outlinePoints(shape: PaAvatarShape, pose: Pose, scale = 1) {
+  const radii = (OUTLINES[shape] ?? OUTLINES.squircle).radii.split(" ").map(Number);
+  return radii.map((value, index) => {
+    const angle = (index / radii.length) * Math.PI * 2;
+    const distance = (value / 1000) * pose.radius * scale;
+    return [CENTER_X + Math.cos(angle) * distance, pose.cy + Math.sin(angle) * distance] as const;
   });
-  const mask = { body, cx: sx / body.size, cy: sy / body.size, top };
-  maskCache.set(shape, mask);
-  return mask;
 }
 
-/** Empty cells touching the mask, where rolling bumps grow. */
-function rim(body: ReadonlySet<number>): number[] {
-  const out = new Set<number>();
-  for (const cell of body) {
-    const x = cell % PA_AVATAR_GRID;
-    const y = Math.floor(cell / PA_AVATAR_GRID);
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ] as const) {
-      if (inGrid(x + dx, y + dy) && !body.has(key(x + dx, y + dy))) out.add(key(x + dx, y + dy));
-    }
-  }
-  return [...out];
+/** A closed curve through every point. */
+function smoothPath(points: ReadonlyArray<readonly [number, number]>): string {
+  const point = (index: number) => points[(index + points.length) % points.length]!;
+  const curves = points.map((from, index) => {
+    const [before, to, after] = [point(index - 1), point(index + 1), point(index + 2)];
+    const c1 = at(from[0] + (to[0] - before[0]) / 6, from[1] + (to[1] - before[1]) / 6);
+    const c2 = at(to[0] - (after[0] - from[0]) / 6, to[1] - (after[1] - from[1]) / 6);
+    return `C${c1} ${c2} ${at(to[0], to[1])}`;
+  });
+  return `M${at(...point(0))}${curves.join("")}Z`;
 }
 
-function hash(x: number, y: number): number {
-  let h = (x * 374761393 + y * 668265263) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+function circlePath(cx: number, cy: number, r: number): string {
+  return `M${at(cx - r, cy)}A${r} ${r} 0 1 1 ${at(cx + r, cy)}A${r} ${r} 0 1 1 ${at(cx - r, cy)}Z`;
 }
 
-const SCAN = [-1, 0, 1, 0] as const;
-const SWEEP = [-2, -1, 0, 1, 2, 1, 0, -1] as const;
-const ORBIT = [
-  [0, -1],
-  [1, -1],
-  [1, 0],
-  [1, 1],
-  [0, 1],
-  [-1, 1],
-  [-1, 0],
-  [-1, -1],
-] as const;
-
-/** The face: cells cut out of the body, plus cells painted over it. */
-function face(
-  shape: PaAvatarShape,
-  mode: Mode,
-  tick: number,
-  cut: (x: number, y: number) => void,
-  paint: (x: number, y: number, tone: PaAvatarTone) => void,
-) {
-  const closed = mode === "offline";
-  const working = mode === "working";
-  const awaiting = mode === "awaiting";
-  const dx = working ? SCAN[tick % 4]! : 0;
-  switch (shape) {
-    case "circle": {
-      if (closed) return;
-      const [ox, oy] = working ? ORBIT[tick % 8]! : [0, 0];
-      const tone = awaiting ? "warn" : working ? "glow" : "body";
-      for (let y = 9; y <= 10; y++) for (let x = 9; x <= 10; x++) paint(x + ox, y + oy, tone);
-      return;
-    }
-    case "pill": {
-      for (let y = 8; y <= 10; y++) for (let x = 5; x <= 14; x++) cut(x, y);
-      if (closed) return;
-      if (working) {
-        const sx = 9 + SWEEP[tick % 8]!;
-        paint(sx, 9, "glint");
-        paint(sx + 1, 9, "glint");
-      } else {
-        paint(7, 9, awaiting ? "warn" : "glint");
-        paint(12, 9, awaiting ? "warn" : "glint");
-      }
-      return;
-    }
-    case "drop": {
-      if (closed) {
-        for (let x = 8; x <= 11; x++) cut(x, 10);
-        return;
-      }
-      for (let y = 9; y <= 10; y++) for (let x = 9; x <= 10; x++) cut(x, y);
-      if (awaiting || (working && tick % 4 < 2)) {
-        for (const [x, y] of [
-          [9, 8],
-          [10, 8],
-          [8, 9],
-          [11, 9],
-          [8, 10],
-          [11, 10],
-          [9, 11],
-          [10, 11],
-        ] as const)
-          cut(x, y);
-      }
-      return;
-    }
-    case "pumpkin": {
-      if (closed) {
-        for (const x of [6, 7, 8, 11, 12, 13]) cut(x, 10);
-      } else if (awaiting) {
-        for (let y = 8; y <= 10; y++) for (const x of [6, 7, 12, 13]) cut(x, y);
-      } else {
-        for (const x of [6, 7, 8, 11, 12, 13]) cut(x + dx, 9);
-      }
-      return;
-    }
-    case "cloud": {
-      if (closed) {
-        for (const x of [6, 7, 8, 11, 12, 13]) cut(x, 8);
-      } else {
-        const lift = awaiting ? -1 : 0;
-        for (let y = 7 + lift; y <= 8; y++) for (const x of [7, 8, 11, 12]) cut(x + dx, y);
-      }
-      return;
-    }
-    case "blob":
-    default: {
-      if (closed) {
-        for (const x of [6, 7, 8, 11, 12, 13]) cut(x, 9);
-      } else {
-        const bottom = awaiting ? 10 : 9;
-        for (let y = 7; y <= bottom; y++) for (const x of [7, 12]) cut(x + dx, y);
-      }
-    }
-  }
-}
-
-/** Each motion is drawn for its shape so the six stay apart even while working. */
-function workingMotion(
-  shape: PaAvatarShape,
-  mask: Mask,
-  tick: number,
-  cells: Map<number, PaAvatarTone>,
-) {
-  const angle = (tick * Math.PI * 2) / PA_AVATAR_WORKING_FRAMES;
-  const set = (x: number, y: number, tone: PaAvatarTone) => {
-    if (inGrid(x, y)) cells.set(key(x, y), tone);
-  };
-  switch (shape) {
-    case "cloud": {
-      const shift = SCAN[(tick + 1) % 4]!;
-      const tips = [...cells].filter(([cell]) => cell >= key(0, 15));
-      for (const [cell] of tips) cells.delete(cell);
-      for (const [cell] of tips)
-        set((cell % PA_AVATAR_GRID) + shift, Math.floor(cell / PA_AVATAR_GRID), "glow");
-      return;
-    }
-    case "drop": {
-      const outward = tick % 2 === 0;
-      const tips = outward
-        ? [
-            [9, 1],
-            [10, 1],
-            [9, 18],
-            [10, 18],
-            [1, 9],
-            [1, 10],
-            [18, 9],
-            [18, 10],
-          ]
-        : [
-            [9, 2],
-            [10, 2],
-            [9, 17],
-            [10, 17],
-            [2, 9],
-            [2, 10],
-            [17, 9],
-            [17, 10],
-          ];
-      for (const [x, y] of tips) set(x!, y!, "glow");
-      return;
-    }
-    case "pumpkin": {
-      if (tick % 2 === 0) for (const x of [3, 4, 15, 16]) set(x, 1, "glow");
-      for (const cell of rim(mask.body)) {
-        const x = cell % PA_AVATAR_GRID;
-        const y = Math.floor(cell / PA_AVATAR_GRID);
-        if (y > 7 && Math.cos(Math.atan2(y - mask.cy, x - mask.cx) * 2 - angle) > 0.78)
-          cells.set(cell, "body");
-      }
-      return;
-    }
-    case "pill": {
-      if (tick % 2 === 0) for (const y of [8, 9, 10]) for (const x of [1, 18]) set(x, y, "glow");
-      return;
-    }
-    case "circle":
-      return;
-    case "blob":
-    default: {
-      for (const cell of rim(mask.body)) {
-        const x = cell % PA_AVATAR_GRID;
-        const y = Math.floor(cell / PA_AVATAR_GRID);
-        const a = Math.atan2(y - mask.cy, x - mask.cx);
-        if (Math.cos(a * 2 - angle) + 0.5 * Math.sin(a * 3 + angle) > 0.75) cells.set(cell, "body");
-      }
-    }
-  }
-}
-
-const AWAITING_MARK = [
-  [18, 0],
-  [19, 0],
-  [18, 1],
-  [19, 1],
-  [18, 2],
-  [19, 2],
-  [18, 4],
-  [19, 4],
-] as const;
-
-/**
- * One frame of an avatar as painted cells. Cut-out cells are absent, so the face shows whatever is
- * behind the avatar. `tick` only matters while working.
- */
-export function paAvatarCells(
-  shape: PaAvatarShape,
-  status: PaAvatarStatus,
-  tick = 0,
-): ReadonlyMap<number, PaAvatarTone> {
-  const mode = resolveMode(status);
-  const mask = maskFor(shape);
-  const frame = workingFrame(mode, tick);
-  const cells = new Map<number, PaAvatarTone>();
-  for (const cell of mask.body) cells.set(cell, "body");
-  if (mode === "working") workingMotion(shape, mask, frame, cells);
-
-  const cut = new Set<number>();
-  face(
-    shape,
-    mode,
-    frame,
-    (x, y) => {
-      if (inGrid(x, y)) cut.add(key(x, y));
-    },
-    (x, y, tone) => {
-      if (!inGrid(x, y)) return;
-      cut.delete(key(x, y));
-      cells.set(key(x, y), tone);
-    },
+/** A rectangle with fully rounded ends, turned by `degrees` around its center. */
+function pillPath(cx: number, cy: number, width: number, height: number, degrees = 0): string {
+  const r = round(Math.min(width, height) / 2);
+  const [w, h, turn] = [width / 2, height / 2, (degrees * Math.PI) / 180];
+  const p = (x: number, y: number) =>
+    at(cx + x * Math.cos(turn) - y * Math.sin(turn), cy + x * Math.sin(turn) + y * Math.cos(turn));
+  const arc = (x: number, y: number) => `A${r} ${r} 0 0 1 ${p(x, y)}`;
+  return (
+    `M${p(r - w, -h)}L${p(w - r, -h)}${arc(w, r - h)}L${p(w, h - r)}${arc(w - r, h)}` +
+    `L${p(r - w, h)}${arc(-w, h - r)}L${p(-w, r - h)}${arc(r - w, -h)}Z`
   );
-  for (const cell of cut) cells.delete(cell);
-
-  const cx = Math.round(mask.cx);
-  if (mode === "offline") {
-    for (const cell of cells.keys()) {
-      const x = cell % PA_AVATAR_GRID;
-      const y = Math.floor(cell / PA_AVATAR_GRID);
-      if ((x + y) % 2 === 1 && hash(x, y) < 0.42) cells.delete(cell);
-      else cells.set(cell, "muted");
-    }
-  } else {
-    for (const [x, y] of [
-      [cx - 3, mask.top + 2],
-      [cx - 2, mask.top + 1],
-    ] as const) {
-      if (cells.get(key(x, y)) === "body") cells.set(key(x, y), "glint");
-    }
-  }
-
-  if (mode === "awaiting") for (const [x, y] of AWAITING_MARK) cells.set(key(x, y), "warn");
-  const dot = statusDotTone(status);
-  if (dot) for (let y = 17; y <= 19; y++) for (let x = 17; x <= 19; x++) cells.set(key(x, y), dot);
-  if (status.isDefault) {
-    // Three prongs around the grid's middle columns, the center one taller, like the effort glyph.
-    const base = Math.max(1, mask.top - 1);
-    for (const [x, y] of [
-      [7, base],
-      [9, base],
-      [9, base - 1],
-      [10, base],
-      [10, base - 1],
-      [12, base],
-    ] as const)
-      cells.set(key(x, y), "warn");
-  }
-  return cells;
 }
 
-/** Cells overlap by this much so neighbours fuse without antialiasing seams. */
-const CELL_BLEED = 0.025;
-const CORNER_RADIUS = 0.45;
+const GLANCE = [-1, -1, 0, 1, 1, 1, 0, -1] as const;
 
-const round = (value: number) => Math.round(value * 1000) / 1000;
+function eyePaths(shape: PaAvatarShape, mode: Mode, frame: number, pose: Pose) {
+  const [left, right] = (OUTLINES[shape] ?? OUTLINES.squircle).eyes;
+  // Eyes that widen or close must still clear each other on the narrow shapes.
+  const room = right[0] - left[0] - 5;
+  const unit = pose.radius / 100;
+  const [width, height, tilt] =
+    mode === "awaiting"
+      ? [Math.min(34, room), 48, -3]
+      : mode === "offline"
+        ? [Math.min(30, room), 8, 0]
+        : [23, 45, -5];
+  const [dx, dy] = mode === "working" ? [GLANCE[frame]! * 7, -5] : [0, 0];
+  const draw = (grow: number, drop: number) =>
+    [left, right]
+      .map(([x, y]) =>
+        pillPath(
+          CENTER_X + (x + dx) * unit,
+          pose.cy + (y + dy + drop) * unit,
+          (width + grow) * unit,
+          (height + grow) * unit,
+          tilt,
+        ),
+      )
+      .join("");
+  return { eyes: draw(0, 0), shade: draw(5, 2.5) };
+}
+
+/** Three dots overhead; one at a time swells, with a rest before the wave repeats. */
+function thinkingDots(top: number, frame: number): string {
+  const lit = Math.floor(frame / 2);
+  const cy = Math.max(1.5, top - 1.9);
+  return [0, 1, 2]
+    .map((index) => circlePath(CENTER_X + (index - 1) * 3.1, cy, index === lit ? 1.2 : 0.8))
+    .join("");
+}
+
+function crownPath(top: number): string {
+  const y = Math.max(3.4, top + 0.9);
+  const points = [
+    [6.7, 0],
+    [6.2, -2.6],
+    [8.4, -1.4],
+    [10, -3.2],
+    [11.6, -1.4],
+    [13.8, -2.6],
+    [13.3, 0],
+  ] as const;
+  return `M${points.map(([x, dy]) => at(x, y + dy)).join("L")}Z`;
+}
 
 /**
- * One subpath per cell, rounding only corners on the outside of the silhouette, so shapes read as
- * soft blobs while joins between cells stay solid at every size.
+ * Body: the Bot's color. Eye: what contrasts with it. Shade: the soft shadow around felt eyes.
+ * Mark: the page background, for the sign on a badge.
  */
-function cellsPath(cells: ReadonlyArray<number>, occupied: (x: number, y: number) => boolean) {
-  const parts: string[] = [];
-  for (const cell of cells) {
-    const x = cell % PA_AVATAR_GRID;
-    const y = Math.floor(cell / PA_AVATAR_GRID);
-    const up = occupied(x, y - 1);
-    const down = occupied(x, y + 1);
-    const left = occupied(x - 1, y);
-    const right = occupied(x + 1, y);
-    const tl = !up && !left ? CORNER_RADIUS : 0;
-    const tr = !up && !right ? CORNER_RADIUS : 0;
-    const br = !down && !right ? CORNER_RADIUS : 0;
-    const bl = !down && !left ? CORNER_RADIUS : 0;
-    const x0 = round(x - CELL_BLEED);
-    const y0 = round(y - CELL_BLEED);
-    const x1 = round(x + 1 + CELL_BLEED);
-    const y1 = round(y + 1 + CELL_BLEED);
-    const arc = (r: number, ex: number, ey: number) =>
-      r > 0 ? `A${r} ${r} 0 0 1 ${ex} ${ey}` : "";
-    parts.push(
-      `M${round(x0 + tl)} ${y0}H${round(x1 - tr)}${arc(tr, x1, round(y0 + tr))}` +
-        `V${round(y1 - br)}${arc(br, round(x1 - br), y1)}` +
-        `H${round(x0 + bl)}${arc(bl, x0, round(y1 - bl))}` +
-        `V${round(y0 + tl)}${arc(tl, round(x0 + tl), y0)}Z`,
-    );
-  }
-  return parts.join("");
-}
+export type PaAvatarTone = "body" | "eye" | "shade" | "crown" | "warn" | "mark" | "success";
 
 export interface PaAvatarLayer {
   readonly tone: PaAvatarTone;
   readonly d: string;
 }
 
-const TONE_ORDER: ReadonlyArray<PaAvatarTone> = [
-  "body",
-  "muted",
-  "glow",
-  "glint",
-  "warn",
-  "success",
-];
-const layerCache = new Map<string, ReadonlyArray<PaAvatarLayer>>();
+export interface PaAvatarDrawing {
+  /** The silhouette. Under fur it sits just inside, so it only shows until the images load. */
+  readonly body: string;
+  /** An offline Bot loses its color and fades. */
+  readonly offline: boolean;
+  /** Where the square fur images go; `null` for a flat avatar. */
+  readonly fur: { readonly x: number; readonly y: number; readonly size: number } | null;
+  /** Drawn over the body, in order. */
+  readonly layers: ReadonlyArray<PaAvatarLayer>;
+}
 
-/** The frame as one path per tone, cached since every Bot list draws the same few frames. */
-export function paAvatarLayers(
+const drawingCache = new Map<string, PaAvatarDrawing>();
+
+/**
+ * One frame of an avatar, cached since every Bot list draws the same few. `tick` only matters
+ * while working.
+ */
+export function paAvatarDrawing(
+  style: PaAvatarStyle,
   shape: PaAvatarShape,
   status: PaAvatarStatus,
   tick = 0,
-): ReadonlyArray<PaAvatarLayer> {
+): PaAvatarDrawing {
   const mode = resolveMode(status);
   const frame = workingFrame(mode, tick);
-  const dot = statusDotTone(status) ?? "";
-  const cacheKey = `${shape}|${mode}|${frame}|${dot}|${status.isDefault ? 1 : 0}`;
-  const cached = layerCache.get(cacheKey);
+  const unread = status.unread === true && mode !== "working" && mode !== "awaiting";
+  const crown = status.isDefault === true;
+  const cacheKey = `${style}|${shape}|${mode}|${frame}|${unread}|${crown}`;
+  const cached = drawingCache.get(cacheKey);
   if (cached) return cached;
-  const cells = paAvatarCells(shape, status, frame);
-  const layers = TONE_ORDER.flatMap((tone) => {
-    const occupied = (x: number, y: number) => inGrid(x, y) && cells.get(key(x, y)) === tone;
-    const own = [...cells].filter(([, t]) => t === tone).map(([cell]) => cell);
-    return own.length > 0 ? [{ tone, d: cellsPath(own, occupied) }] : [];
-  });
-  layerCache.set(cacheKey, layers);
-  return layers;
+
+  const pose = mode === "working" ? WORKING : REST;
+  const plush = style === "plush";
+  const top = Math.min(...outlinePoints(shape, pose).map(([, y]) => y));
+  const { eyes, shade } = eyePaths(shape, mode, frame, pose);
+  const layers: PaAvatarLayer[] = [];
+  if (plush) layers.push({ tone: "shade", d: shade });
+  layers.push({ tone: "eye", d: eyes });
+  if (crown) layers.push({ tone: "crown", d: crownPath(top) });
+  else if (mode === "working") layers.push({ tone: "body", d: thinkingDots(top, frame) });
+  if (mode === "working") layers.push({ tone: "warn", d: circlePath(17.6, 17.6, 2) });
+  if (mode === "awaiting") {
+    layers.push({ tone: "warn", d: circlePath(16.7, 3.4, 3.2) });
+    layers.push({
+      tone: "mark",
+      d: pillPath(16.7, 2.7, 1.2, 2.6) + circlePath(16.7, 5.1, 0.65),
+    });
+  }
+  if (unread) layers.push({ tone: "success", d: circlePath(17.6, 17.6, 2) });
+
+  const size = FUR_SPAN * pose.radius;
+  const drawing: PaAvatarDrawing = {
+    body: smoothPath(outlinePoints(shape, pose, plush ? 0.92 : 1)),
+    offline: mode === "offline",
+    fur: plush ? { x: round(CENTER_X - size / 2), y: round(pose.cy - size / 2), size } : null,
+    layers,
+  };
+  drawingCache.set(cacheKey, drawing);
+  return drawing;
 }
 
-// The nav mark: the Terminal Core as a line icon, on the 24×24 grid line icons share.
+// The nav mark: the squircle Bot as a line icon, on the 24×24 grid line icons share.
 export const PA_BOTS_MARK_VIEWBOX = "0 0 24 24";
 export const PA_BOTS_MARK_PATH =
   "M8 4h8a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V9a5 5 0 0 1 5-5ZM9.5 10v4M14.5 10v4";

@@ -17,6 +17,7 @@ vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
 vi.mock("./paRosterStore", () => ({ usePaCreateOptions: createOptions, refreshPaRoster: retry }));
 vi.mock("./paApi", () => ({}));
 vi.mock("./BotAvatar", () => ({ BotAvatar: Children }));
+vi.mock("./BotAvatarPicker", () => ({ BotAvatarPicker: Children }));
 vi.mock("../../components/ui/AppBar", () => ({
   AppBar: ({ title }: { title: string }) => <h1>{title}</h1>,
 }));
