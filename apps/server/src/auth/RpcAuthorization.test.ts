@@ -3,6 +3,7 @@ import {
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
+  AuthScreenOperateScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
   clientRpcRequiredScopes,
@@ -24,6 +25,7 @@ import {
   MessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
+  requiredScopesForServerSettingsPatch,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -629,6 +631,10 @@ describe("settings mutation authorization", () => {
             patch: { requireConnectDeviceApproval: false },
           }).pipe(Effect.flip),
         ).toMatchObject({ requiredPermission: AuthAccessWriteScope });
+        expect(requiredScopesForServerSettingsPatch({ enableRemoteScreen: true })).toEqual([
+          AuthAccessWriteScope,
+          AuthScreenOperateScope,
+        ]);
         // A reference names any secret the store holds, and the host entry names where it goes.
         expect(
           yield* client[WS_METHODS.serverUpdateSettings]({

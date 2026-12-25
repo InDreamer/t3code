@@ -218,6 +218,11 @@ import {
   ReviewDiffPreviewInput,
   ReviewDiffPreviewResult,
 } from "./review.ts";
+import {
+  RemoteScreenPermissions,
+  RemoteScreenRequestPermissionInput,
+  RemoteScreenUnavailableError,
+} from "./remoteScreen.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
@@ -615,6 +620,9 @@ export const WS_METHODS = {
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
+  remoteScreenStatus: "remoteScreen.status",
+  remoteScreenRequestPermission: "remoteScreen.requestPermission",
+
   deviceTestHost: "device.testHost",
   deviceEasAccount: "device.easAccount",
   deviceSimlockIdentity: "device.simlockIdentity",
@@ -2248,6 +2256,18 @@ const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscov
   stream: true,
 });
 
+const WsRemoteScreenStatusRpc = Rpc.make(WS_METHODS.remoteScreenStatus, {
+  payload: Schema.Struct({}),
+  success: RemoteScreenPermissions,
+  error: Schema.Union([RemoteScreenUnavailableError, EnvironmentAuthorizationError]),
+});
+
+const WsRemoteScreenRequestPermissionRpc = Rpc.make(WS_METHODS.remoteScreenRequestPermission, {
+  payload: RemoteScreenRequestPermissionInput,
+  success: RemoteScreenPermissions,
+  error: Schema.Union([RemoteScreenUnavailableError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -2923,6 +2943,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewReportStatusRpc,
   WsSubscribePreviewEventsRpc,
   WsPreviewStopLocalServerRpc,
+  WsRemoteScreenStatusRpc,
+  WsRemoteScreenRequestPermissionRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

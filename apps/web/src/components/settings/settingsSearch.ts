@@ -1489,6 +1489,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "remote-screen",
+    title: msg("Remote screen"),
+    to: "/settings/access",
+    targetId: "connections-environment",
+    searchTerms: [
+      msg("view control mac desktop mouse keyboard remote access screen sharing phone security"),
+    ],
+  },
+  {
     id: "connections-environment",
     title: msg("This machine"),
     to: "/settings/access",

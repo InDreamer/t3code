@@ -6022,5 +6022,14 @@
   "b2d9f4281d640f85": "Die zitierte Nachricht wurde nicht gefunden",
   "4d4b7ef4ed4bf266": "Sie gehört zu einer Unterhaltung, die dieser Bot nicht mehr auflistet.",
   "4cde26ac2c45d0cb": "Frage {number}",
-  "a1e982c6047c0860": "Zur zitierten Antwort: {label}"
+  "a1e982c6047c0860": "Zur zitierten Antwort: {label}",
+  "64b304394646c690": "Escape",
+  "fd63fffe51680c58": "Tab",
+  "456a38cefebe771a": "App wechseln",
+  "0a947f5e82a511bf": "Spotlight",
+  "462ae54071ab3ccc": "Mission Control",
+  "8d470913e5e1ccbd": "Fenster schließen",
+  "aac77f1aee6c0628": "App beenden",
+  "00ea93ee70d064b8": "Bildschirm sehen und steuern",
+  "4fe4d26c3ff7ef7e": "Den Bildschirm dieses Computers sehen und Maus und Tastatur verwenden, sobald das eingeschaltet ist."
 }

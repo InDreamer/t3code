@@ -22,7 +22,6 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   private struct Request {
     let maxWidth: Int
     let quality: Double
-    let refresh: Bool
   }
 
   private let queue = DispatchQueue(label: "t3.remote-screen.capture", qos: .userInteractive)
@@ -39,6 +38,8 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var sequence: UInt32 = 0
   private var lastSample = Date()
   private var locked = false
+  /// Screen recording and accessibility, as last reported.
+  private var granted = [Permissions.screenRecording, Permissions.accessibility]
   private var stopped = false
 
   private let boundsLock = NSLock()
@@ -54,10 +55,9 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
-  func next(maxWidth: Int, quality: Double, refresh: Bool) {
+  func next(maxWidth: Int, quality: Double) {
     queue.async {
-      self.waiting = Request(maxWidth: maxWidth, quality: quality, refresh: refresh)
-      if refresh { self.latestSent = false }
+      self.waiting = Request(maxWidth: maxWidth, quality: quality)
       if maxWidth != self.maxWidth {
         self.maxWidth = maxWidth
         self.resize()
@@ -80,6 +80,14 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   /// Once a second: notices a lock, a stream that died, and tells the viewer it is still alive.
   func tick() {
     queue.async {
+      // Someone may answer macOS while the viewer watches.
+      let granted = [Permissions.screenRecording, Permissions.accessibility]
+      if granted != self.granted {
+        let mayCaptureNow = granted[0] && !self.granted[0]
+        self.granted = granted
+        Output.event("permission", Permissions.describe())
+        if mayCaptureNow { self.restart() }
+      }
       let nowLocked = Permissions.screenLocked
       if nowLocked != self.locked {
         self.locked = nowLocked

@@ -83,6 +83,14 @@
       "types": "./src/preview/serverBrowserStream.ts",
       "default": "./src/preview/serverBrowserStream.ts"
     },
+    "./remote-screen/session": {
+      "types": "./src/remoteScreen/session.ts",
+      "default": "./src/remoteScreen/session.ts"
+    },
+    "./remote-screen/viewer": {
+      "types": "./src/remoteScreen/viewer.ts",
+      "default": "./src/remoteScreen/viewer.ts"
+    },
     "./worktree-setup": {
       "types": "./src/worktreeSetup.ts",
       "default": "./src/worktreeSetup.ts"
@@ -302,6 +310,10 @@
     "./state/device": {
       "types": "./src/state/device.ts",
       "default": "./src/state/device.ts"
+    },
+    "./state/remoteScreen": {
+      "types": "./src/state/remoteScreen.ts",
+      "default": "./src/state/remoteScreen.ts"
     },
     "./state/deviceHubAccess": {
       "types": "./src/state/deviceHubAccess.ts",

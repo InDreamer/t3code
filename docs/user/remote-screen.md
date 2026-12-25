@@ -1,0 +1,32 @@
+# Remote screen
+
+See your Mac's screen and use its mouse and keyboard from another device, for the moments when an agent needs a hand with something outside T3 Code: a system dialog, an app to check, a file to drag.
+
+The Mac needs macOS 14 or later and the T3 Code desktop app. Other computers can view, but cannot be controlled.
+
+## Turn it on
+
+1. On the Mac, open **Settings → Sharing & access** and turn on **Remote screen**. It is off by default.
+2. macOS asks for two permissions, **Screen & System Audio Recording** and **Accessibility**. The setting lists what is missing; choose **Ask on the Mac** and turn on T3 Code in the pane that opens. Do this while you are at the Mac: nobody can answer for you from a distance.
+3. On the other device, open the command palette and choose **Open the screen of** your Mac, or use **Open** next to the setting.
+
+A device you paired before this feature existed has no permission for it. Pair it again, and check **View and control the screen** under **Permissions** if you chose them yourself.
+
+## Use it
+
+- **Mouse and keyboard**: Click, drag, scroll, and type as usual. Characters arrive as you typed them, whatever keyboard layout the Mac uses.
+- **Shortcuts your own computer keeps**: Your browser or system takes some keys, such as ⌘W and ⌘Tab, for itself. Press them from the **Shortcuts** menu instead.
+- **Zoom**: Pinch on a trackpad or touchscreen, or hold Control and scroll. **Show the whole screen** resets it.
+
+The picture gets smaller and coarser on a slow connection to keep up with what is happening now. It never plays back old pictures. If the connection drops, it reconnects by itself, and lets go of any key or button you were holding.
+
+## Who can use it
+
+Whoever sees your screen can do everything you can, so treat the devices you pair accordingly.
+
+- Only your own paired devices can open it. [Guest links](./guest-links.md), [linked environments](./remote-access.md#link-another-environment), and agents never can.
+- One device at a time. Opening it on another device takes over.
+- A locked Mac shows nothing and ignores input. You cannot unlock it from here.
+- macOS shows its screen recording indicator in the menu bar while someone is watching. Stopping it there disconnects the viewer.
+
+Turning the setting off disconnects a viewer at once. Administrators can keep it off with a [managed policy](./managed-policy.md#settings).

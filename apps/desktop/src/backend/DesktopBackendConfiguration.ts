@@ -171,6 +171,8 @@ const logBackendObservabilitySettingsReadFailure = (
   );
 };
 
+const REMOTE_SCREEN_HELPER = "t3-remote-screen";
+
 function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
@@ -561,6 +563,22 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),
       }),
+      ...(environment.platform === "darwin"
+        ? {
+            remoteScreenHelperPath: environment.isPackaged
+              ? environment.path.join(
+                  environment.resourcesPath,
+                  "remote-screen",
+                  REMOTE_SCREEN_HELPER,
+                )
+              : environment.path.join(
+                  environment.rootDir,
+                  "native/remote-screen/build",
+                  environment.processArch,
+                  REMOTE_SCREEN_HELPER,
+                ),
+          }
+        : {}),
       ...buildObservabilityFragment(input.observabilitySettings),
     };
 

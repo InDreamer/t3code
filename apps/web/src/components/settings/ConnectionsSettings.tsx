@@ -42,6 +42,7 @@ import {
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
+import { RemoteScreenSettingsRow } from "./RemoteScreenSettingsRow";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
@@ -1433,6 +1434,12 @@ function ConnectionsSettingsContent({
                     }
                   />
                 }
+              />
+            ) : null}
+            {accessEnvironmentId !== null && accessServerConfig ? (
+              <RemoteScreenSettingsRow
+                environmentId={accessEnvironmentId}
+                serverConfig={accessServerConfig}
               />
             ) : null}
             {accessEnvironment ? (

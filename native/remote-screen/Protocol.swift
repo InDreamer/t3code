@@ -16,8 +16,6 @@ struct Command: Decodable {
   /// `next`: the picture asked for.
   var maxWidth: Int?
   var quality: Double?
-  /// `next`: send the current picture even when it did not change.
-  var refresh: Bool?
   /// `pointer` and `wheel`: fractions (0...1) of the picture.
   var x: Double?
   var y: Double?

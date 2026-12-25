@@ -13,6 +13,7 @@ import {
   AuthRelayReadScope,
   AuthRelayConfigureScope,
   AuthRelayWriteScope,
+  AuthScreenOperateScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
@@ -55,6 +56,11 @@ export const AUTH_SCOPE_OPTIONS: ReadonlyArray<{
     scope: AuthPreviewOperateScope,
     title: msg("Control previews"),
     description: msg("Open browser previews and host browser automation."),
+  },
+  {
+    scope: AuthScreenOperateScope,
+    title: msg("View and control the screen"),
+    description: msg("See this machine's screen and use its mouse and keyboard, once that is on."),
   },
   {
     scope: AuthDiagnosticsReadScope,

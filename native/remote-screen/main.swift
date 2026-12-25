@@ -40,7 +40,7 @@ func serve() -> Never {
     case "next":
       capture.next(
         maxWidth: min(max(command.maxWidth ?? 1280, 160), 3840),
-        quality: command.quality ?? 0.55, refresh: command.refresh ?? false)
+        quality: command.quality ?? 0.55)
     case "pointer", "wheel", "key", "text":
       input.async { handleInput(command) }
     default:

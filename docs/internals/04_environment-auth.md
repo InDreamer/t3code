@@ -131,6 +131,12 @@ model.
   linked side enforces this itself, and the operation stays a human-triggered RPC/HTTP route rather
   than an MCP tool. The same route mints a code that links another environment at a chosen access
   level, and the linking side's RPC requires the caller to hold that level's scopes.
+- **The screen is for people only.** `screen:operate` sees and drives the whole Mac, past every
+  approval an agent needs. It is in the standard client grant, but only a client's own session may
+  use it: the route refuses MCP sessions (agents and peer links) and guest tokens, no MCP tool
+  reaches it, and peer-link client pairing drops the scope from what it mints. Turning the setting on
+  takes the scope as well as `access:write`, so a client cannot open a door it may not use. The Mac
+  is never unlocked remotely; the helper itself refuses input while the screen is locked.
 
 ### Reusable dev credential
 

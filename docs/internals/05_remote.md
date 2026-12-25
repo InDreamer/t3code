@@ -68,6 +68,24 @@ through `/api/preview/tunnel` on the environment's own origin:
   on Linux, `lsof` on macOS), and a connection whose owner cannot be read is refused. On Windows
   the listeners do not check the owner.
 
+## The remote screen shows now, not everything
+
+[`RemoteScreen.ts`](../../apps/server/src/remoteScreen/RemoteScreen.ts) runs one
+[Swift helper](../../native/remote-screen/main.swift) per viewer and relays between the two:
+
+- **Pull, never push.** The helper holds only the newest picture and encodes it when the server asks.
+  The server asks only while the viewer keeps up, and a viewer acknowledges a picture once it is
+  drawn, not once it arrived. An acknowledgement on receipt, or trusting socket backpressure, lets
+  seconds of old pictures pile up in buffers nobody can see.
+- **Silence is failure.** A still screen sends no pictures, so the helper's pulse carries the last
+  sequence number. The viewer starts over when pulses stop, or when they name pictures that never
+  arrive. A dead connection can otherwise look like a quiet screen for minutes.
+- **Permissions belong to the host app.** macOS judges the helper as the app that started the server:
+  T3 Code for the desktop app, or the terminal for a source checkout. Granting the helper itself does
+  nothing.
+- **Letting go.** Held keys and buttons are released when the helper's stdin closes, so a viewer that
+  vanishes mid-drag cannot leave the Mac dragging.
+
 ## Access and process ownership are separate
 
 - Tailscale supplies an endpoint for normal pairing; auth remains the environment's responsibility.

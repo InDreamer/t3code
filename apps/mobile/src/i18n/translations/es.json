@@ -6016,5 +6016,14 @@
   "b2d9f4281d640f85": "No se encontró el mensaje citado",
   "4d4b7ef4ed4bf266": "Pertenece a una conversación que este bot ya no muestra.",
   "4cde26ac2c45d0cb": "Pregunta {number}",
-  "a1e982c6047c0860": "Ir a la respuesta citada: {label}"
+  "a1e982c6047c0860": "Ir a la respuesta citada: {label}",
+  "64b304394646c690": "Escape",
+  "fd63fffe51680c58": "Tabulador",
+  "456a38cefebe771a": "Cambiar de app",
+  "0a947f5e82a511bf": "Spotlight",
+  "462ae54071ab3ccc": "Mission Control",
+  "8d470913e5e1ccbd": "Cerrar ventana",
+  "aac77f1aee6c0628": "Salir de la app",
+  "00ea93ee70d064b8": "Ver y controlar la pantalla",
+  "4fe4d26c3ff7ef7e": "Ver la pantalla de este equipo y usar su ratón y teclado, cuando esté activado."
 }

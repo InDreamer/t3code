@@ -6022,5 +6022,14 @@
   "b2d9f4281d640f85": "Det citerade meddelandet hittades inte",
   "4d4b7ef4ed4bf266": "Det tillhör en konversation som den här botten inte längre listar.",
   "4cde26ac2c45d0cb": "Fråga {number}",
-  "a1e982c6047c0860": "Gå till citerat svar: {label}"
+  "a1e982c6047c0860": "Gå till citerat svar: {label}",
+  "64b304394646c690": "Escape",
+  "fd63fffe51680c58": "Tabb",
+  "456a38cefebe771a": "Byt app",
+  "0a947f5e82a511bf": "Spotlight",
+  "462ae54071ab3ccc": "Mission Control",
+  "8d470913e5e1ccbd": "Stäng fönster",
+  "aac77f1aee6c0628": "Avsluta app",
+  "00ea93ee70d064b8": "Visa och styra skärmen",
+  "4fe4d26c3ff7ef7e": "Se den här datorns skärm och använda dess mus och tangentbord, när det är på."
 }

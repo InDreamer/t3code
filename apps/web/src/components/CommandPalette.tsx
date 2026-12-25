@@ -51,6 +51,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
+  AuthScreenOperateScope,
   type DesktopWslState,
   type EnvironmentId,
   type FilesystemBrowseResult,
@@ -129,7 +130,11 @@ import { projectEnvironment } from "../state/projects";
 import { useEnvironmentQuery } from "../state/query";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
-import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "~/state/session";
 import { sourceControlEnvironment } from "../state/sourceControl";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -832,6 +837,13 @@ function OpenCommandPaletteDialog(props: {
   const canTriage =
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     supportsTriage(triageEnvironmentId);
+  const screenOperators = useEnvironmentsWithScope(environments, AuthScreenOperateScope);
+  const screenEnvironments = environments.filter(
+    (environment) =>
+      environment.serverConfig?.environment.capabilities.remoteScreen === true &&
+      environment.serverConfig.settings.enableRemoteScreen &&
+      screenOperators.has(environment.environmentId),
+  );
   const currentProject = resolveCommandPaletteProject(
     projectByKey,
     currentProjectEnvironmentId,
@@ -1870,6 +1882,22 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  for (const environment of screenEnvironments) {
+    actionItems.push({
+      kind: "action",
+      value: `action:screen:${environment.environmentId}`,
+      searchTerms: ["remote screen", "mac", "desktop", "control", "mouse", "view"],
+      title: gt("Open the screen of {name}", { name: environment.label }),
+      icon: <MonitorIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/screen/$environmentId",
+          params: { environmentId: environment.environmentId },
+        });
+      },
+    });
+  }
 
   for (const direction of [1, -1] as const) {
     const title =

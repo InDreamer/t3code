@@ -6024,5 +6024,14 @@
   "b2d9f4281d640f85": "Nie znaleziono cytowanej wiadomości",
   "4d4b7ef4ed4bf266": "Należy do rozmowy, której ten bot już nie wyświetla.",
   "4cde26ac2c45d0cb": "Pytanie {number}",
-  "a1e982c6047c0860": "Przejdź do cytowanej odpowiedzi: {label}"
+  "a1e982c6047c0860": "Przejdź do cytowanej odpowiedzi: {label}",
+  "64b304394646c690": "Escape",
+  "fd63fffe51680c58": "Tab",
+  "456a38cefebe771a": "Przełącz aplikację",
+  "0a947f5e82a511bf": "Spotlight",
+  "462ae54071ab3ccc": "Mission Control",
+  "8d470913e5e1ccbd": "Zamknij okno",
+  "aac77f1aee6c0628": "Zakończ aplikację",
+  "00ea93ee70d064b8": "Podgląd ekranu i sterowanie nim",
+  "4fe4d26c3ff7ef7e": "Podgląd ekranu tego komputera oraz używanie jego myszy i klawiatury, gdy ta opcja jest włączona."
 }

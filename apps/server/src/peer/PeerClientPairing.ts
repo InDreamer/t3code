@@ -1,6 +1,7 @@
 import {
   type AuthEnvironmentScope,
   type AuthSessionId,
+  AuthScreenOperateScope,
   AuthStandardClientScopes,
   EnvironmentHttpApi,
   type PeerLinkClientPairingCredential,
@@ -133,7 +134,10 @@ const makeIssuer = Effect.gen(function* () {
       return { credential: issued.credential, expiresAt: issued.expiresAt };
     }
     // Never more than the client holds where it asked, nor more than a pairing code grants.
-    const scopes = AuthStandardClientScopes.filter((scope) => request.scopes.includes(scope));
+    // The screen never travels over a link: whoever sits behind it must pair here directly.
+    const scopes = AuthStandardClientScopes.filter(
+      (scope) => scope !== AuthScreenOperateScope && request.scopes.includes(scope),
+    );
     if (scopes.length === 0) {
       return yield* new PeerClientPairingRefused({
         reason: "no_scopes",

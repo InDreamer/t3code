@@ -6024,5 +6024,14 @@
   "b2d9f4281d640f85": "Could not find the quoted message",
   "4d4b7ef4ed4bf266": "It belongs to a conversation this Bot no longer lists.",
   "4cde26ac2c45d0cb": "Question {number}",
-  "a1e982c6047c0860": "Go to quoted response: {label}"
+  "a1e982c6047c0860": "Go to quoted response: {label}",
+  "64b304394646c690": "Escape",
+  "fd63fffe51680c58": "Tab",
+  "456a38cefebe771a": "Switch app",
+  "0a947f5e82a511bf": "Spotlight",
+  "462ae54071ab3ccc": "Mission Control",
+  "8d470913e5e1ccbd": "Close window",
+  "aac77f1aee6c0628": "Quit app",
+  "00ea93ee70d064b8": "View and control the screen",
+  "4fe4d26c3ff7ef7e": "See this machine's screen and use its mouse and keyboard, once that is on."
 }

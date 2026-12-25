@@ -6016,5 +6016,14 @@
   "b2d9f4281d640f85": "Impossible de trouver le message cité",
   "4d4b7ef4ed4bf266": "Il appartient à une conversation que ce bot ne répertorie plus.",
   "4cde26ac2c45d0cb": "Question {number}",
-  "a1e982c6047c0860": "Aller à la réponse citée : {label}"
+  "a1e982c6047c0860": "Aller à la réponse citée : {label}",
+  "64b304394646c690": "Échap",
+  "fd63fffe51680c58": "Tabulation",
+  "456a38cefebe771a": "Changer d’app",
+  "0a947f5e82a511bf": "Spotlight",
+  "462ae54071ab3ccc": "Mission Control",
+  "8d470913e5e1ccbd": "Fermer la fenêtre",
+  "aac77f1aee6c0628": "Quitter l’app",
+  "00ea93ee70d064b8": "Voir et contrôler l’écran",
+  "4fe4d26c3ff7ef7e": "Voir l’écran de cette machine et utiliser sa souris et son clavier, une fois l’option activée."
 }

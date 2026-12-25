@@ -7,6 +7,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthRelayConfigureScope,
+  AuthScreenOperateScope,
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
   type ExecutionEnvironmentDescriptor,
@@ -109,12 +110,13 @@ it.effect(
         const b = yield* serveBox();
         const a = yield* makeLaptop;
         yield* linkTo(a.links, b, "full-access");
-        // Holds less than a pairing code grants, and one scope no pairing code grants.
+        // Holds less than a pairing code grants, and two scopes no pairing over a link grants.
         const held = [
           AuthOrchestrationReadScope,
           AuthOrchestrationOperateScope,
           AuthAccessWriteScope,
           AuthRelayConfigureScope,
+          AuthScreenOperateScope,
         ];
         const phone = yield* a.client(held);
 

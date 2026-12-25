@@ -6016,5 +6016,14 @@
   "b2d9f4281d640f85": "Não foi possível encontrar a mensagem citada",
   "4d4b7ef4ed4bf266": "Ela pertence a uma conversa que este bot não lista mais.",
   "4cde26ac2c45d0cb": "Pergunta {number}",
-  "a1e982c6047c0860": "Ir para a resposta citada: {label}"
+  "a1e982c6047c0860": "Ir para a resposta citada: {label}",
+  "64b304394646c690": "Escape",
+  "fd63fffe51680c58": "Tab",
+  "456a38cefebe771a": "Trocar de app",
+  "0a947f5e82a511bf": "Spotlight",
+  "462ae54071ab3ccc": "Mission Control",
+  "8d470913e5e1ccbd": "Fechar janela",
+  "aac77f1aee6c0628": "Encerrar app",
+  "00ea93ee70d064b8": "Ver e controlar a tela",
+  "4fe4d26c3ff7ef7e": "Ver a tela desta máquina e usar o mouse e o teclado dela, quando isso estiver ativado."
 }
