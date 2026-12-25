@@ -199,7 +199,7 @@ import type { ThreadStatusLineModel } from "./thread-context-divider";
 import {
   derivePendingUserInputMaxHeight,
   ESTIMATED_KEYBOARD_HEIGHT,
-  USER_INPUT_TOGGLE_DURATION_MS,
+  USER_INPUT_TOGGLE_TIMING,
 } from "./pendingUserInputLayout";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import {
@@ -358,11 +358,6 @@ function ColumnWidth(props: { readonly width: number | null; readonly children: 
 const USAGE_LIMITS_PANEL_GAP = 12;
 const FEED_END_GAP = 12;
 const USAGE_LIMITS_PANEL_MIN_HEIGHT = 44;
-
-const USER_INPUT_TOGGLE_TIMING = {
-  duration: USER_INPUT_TOGGLE_DURATION_MS,
-  easing: Easing.out(Easing.cubic),
-};
 
 // A scheduled wake can happen without a newer server update, so the tracker
 // is told when one takes effect. The shell's updatedAt ticks while a run

@@ -20,10 +20,11 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { tickTextContent } from "../../lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import type { MarkdownExtensions } from "../../markdown/wordsHast";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
@@ -146,13 +147,12 @@ function PaToolIcon({
 }
 
 function PaElapsedTimer({ startedAt }: { readonly startedAt: number }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives the live 1s elapsed timer while a turn is actively running
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-  return <span className="tabular-nums">{formatPaElapsedSeconds(startedAt, nowMs)}</span>;
+  return (
+    <span
+      ref={tickTextContent((nowMs) => formatPaElapsedSeconds(startedAt, nowMs), true)}
+      className="tabular-nums"
+    />
+  );
 }
 
 function PaMessageAttachments({
@@ -937,26 +937,14 @@ export const PaLiveTurnView = memo(function PaLiveTurnView({
       {isRunning ? (
         <div className="mb-2 border-b border-border/60 pb-2 pt-1">
           <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
-            <span
-              ref={observeVisibleAnimation}
-              className="relative shrink-0 overflow-hidden whitespace-nowrap"
-            >
+            <span className="shrink-0 whitespace-nowrap">
               {liveTurn.startedAt ? (
-                <>
-                  <T>Working</T> <PaElapsedTimer startedAt={liveTurn.startedAt} />
-                </>
+                <T>
+                  Working for <PaElapsedTimer startedAt={liveTurn.startedAt} />
+                </T>
               ) : (
-                <T>Working…</T>
+                <T>Working...</T>
               )}
-              <ActivityShimmerOverlay>
-                {liveTurn.startedAt ? (
-                  <>
-                    <T>Working</T> <PaElapsedTimer startedAt={liveTurn.startedAt} />
-                  </>
-                ) : (
-                  <T>Working…</T>
-                )}
-              </ActivityShimmerOverlay>
             </span>
             {liveTurn.statusText ? (
               <span className="min-w-0 truncate text-xs text-muted-foreground/80">

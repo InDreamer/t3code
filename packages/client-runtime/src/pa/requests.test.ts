@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   buildPaClarifyAnswers,
+  paApprovalChoices,
   paClarifyPrompt,
   paRequestDetail,
   paRequestTitle,
@@ -68,4 +69,23 @@ it("submits an already answered batch without replaying stale local drafts", () 
   expect(
     buildPaClarifyAnswers(clarify({ questions: [] }), { q: { selectedOptionValues: [] } }),
   ).toEqual({});
+});
+
+it("leads with one decline and one accept and leaves wider approvals secondary", () => {
+  const choices = paApprovalChoices({
+    requestId: "a",
+    kind: "approval",
+    title: "Run command",
+    detail: "",
+    options: [
+      { id: "once", label: "Allow once", intent: "allow" },
+      { id: "always", label: "Always allow", intent: "allow" },
+      { id: "deny", label: "Deny", intent: "deny" },
+    ],
+  });
+  expect(choices.map(({ id, role }) => [id, role])).toEqual([
+    ["once", "accept"],
+    ["always", "more"],
+    ["deny", "decline"],
+  ]);
 });

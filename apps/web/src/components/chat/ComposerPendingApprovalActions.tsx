@@ -49,66 +49,95 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   options = DEFAULT_APPROVAL_OPTIONS,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
-  const gt = useGT();
   const m = useMessages();
-  // Provider options carry server-authored labels; only the built-in defaults are translated.
-  const optionLabel = (label: string) => (options === DEFAULT_APPROVAL_OPTIONS ? m(label) : label);
-  const primaryOptions = options.filter(
-    (option) => option.decision === "decline" || option.decision === "accept",
+  return (
+    <ApprovalChoiceActions
+      presentation={presentation}
+      disabled={disabled || isResponding || !canRespond}
+      choices={options.map((option) => ({
+        id: option.decision,
+        // Provider options carry server-authored labels; only the built-in defaults are translated.
+        label: options === DEFAULT_APPROVAL_OPTIONS ? m(option.label) : option.label,
+        warning: option.warning,
+        role:
+          option.decision === "accept" || option.decision === "decline" ? option.decision : "more",
+      }))}
+      onChoose={(decision) => void onRespondToApproval(requestId, decision)}
+    />
   );
-  const moreOptions = options.filter(
-    (option) => option.decision !== "decline" && option.decision !== "accept",
-  );
+});
+
+interface ApprovalChoice<Id extends string> {
+  readonly id: Id;
+  readonly label: string;
+  readonly warning?: string | undefined;
+  /** Accept and decline show as buttons; every other choice waits in the More menu. */
+  readonly role: "accept" | "decline" | "more";
+}
+
+/** An approval's choices, for any request that names its own answers. */
+export function ApprovalChoiceActions<Id extends string>({
+  presentation,
+  disabled,
+  choices,
+  onChoose,
+}: {
+  readonly presentation: "composer" | "inline";
+  readonly disabled: boolean;
+  readonly choices: ReadonlyArray<ApprovalChoice<Id>>;
+  readonly onChoose: (id: Id) => void;
+}) {
+  const gt = useGT();
+  const moreChoices = choices.filter((choice) => choice.role === "more");
 
   return (
     <>
-      {primaryOptions.map((option) => {
+      {choices.map((choice) => {
+        if (choice.role === "more") return null;
         const buttonProps = {
-          disabled: disabled || isResponding || !canRespond,
-          "aria-description": option.warning,
+          disabled,
+          "aria-description": choice.warning,
           onClick: () => {
-            if (!disabled && !isResponding && canRespond) {
-              void onRespondToApproval(requestId, option.decision);
-            }
+            if (!disabled) onChoose(choice.id);
           },
         };
         const content = (
           <>
-            {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
+            {choice.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
             <span className={presentation === "inline" ? "whitespace-normal" : "max-w-40 truncate"}>
-              {optionLabel(option.label)}
+              {choice.label}
             </span>
           </>
         );
         const button =
           presentation === "inline" ? (
             <InlineButton
-              key={option.decision}
+              key={choice.id}
               {...buttonProps}
-              tone={option.decision === "accept" ? "default" : "muted"}
+              tone={choice.role === "accept" ? "default" : "muted"}
             >
               {content}
             </InlineButton>
           ) : (
             <Button
-              key={option.decision}
+              key={choice.id}
               {...buttonProps}
               size="xs"
-              variant={option.decision === "accept" ? "default" : "outline"}
+              variant={choice.role === "accept" ? "default" : "outline"}
             >
               {content}
             </Button>
           );
-        return option.warning ? (
-          <SharedTooltipTrigger key={option.decision} render={button} label={option.warning} />
+        return choice.warning ? (
+          <SharedTooltipTrigger key={choice.id} render={button} label={choice.warning} />
         ) : (
           button
         );
       })}
-      {moreOptions.length > 0 ? (
+      {moreChoices.length > 0 ? (
         <Menu>
           <MenuTrigger
-            disabled={disabled || isResponding || !canRespond}
+            disabled={disabled}
             render={
               presentation === "inline" ? (
                 <InlineButton tone="muted" aria-label={gt("More approval options")} />
@@ -124,25 +153,22 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             )}
           </MenuTrigger>
           <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
-            {moreOptions.map((option) => {
+            {moreChoices.map((choice) => {
               const item = (
                 <MenuItem
-                  key={option.decision}
-                  disabled={disabled || isResponding || !canRespond}
-                  aria-description={option.warning}
+                  key={choice.id}
+                  disabled={disabled}
+                  aria-description={choice.warning}
                   onClick={() => {
-                    if (!disabled && !isResponding && canRespond)
-                      void onRespondToApproval(requestId, option.decision);
+                    if (!disabled) onChoose(choice.id);
                   }}
                 >
-                  {option.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
-                  <span className="min-w-0 whitespace-normal wrap-break-word">
-                    {optionLabel(option.label)}
-                  </span>
+                  {choice.warning ? <TriangleAlertIcon className="size-3 text-warning" /> : null}
+                  <span className="min-w-0 whitespace-normal wrap-break-word">{choice.label}</span>
                 </MenuItem>
               );
-              return option.warning ? (
-                <SharedTooltipTrigger key={option.decision} render={item} label={option.warning} />
+              return choice.warning ? (
+                <SharedTooltipTrigger key={choice.id} render={item} label={choice.warning} />
               ) : (
                 item
               );
@@ -152,4 +178,4 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
       ) : null}
     </>
   );
-});
+}

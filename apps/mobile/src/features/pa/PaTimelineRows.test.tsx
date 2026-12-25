@@ -52,12 +52,19 @@ vi.mock("../../components/ui/AppText", () => ({
 }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
 vi.mock("../../lib/openExternalUrl", () => ({ tryOpenWebLink: () => undefined }));
-vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: () => undefined }));
+vi.mock("../../lib/copyTextWithHaptic", () => ({}));
 vi.mock("../../lib/assetImageSource", () => ({ assetImageSource: () => null }));
 vi.mock("../../state/assets", () => ({ useAssetUrl: () => null }));
 vi.mock("../threads/messageTimestamp", () => ({ formatMessageTimestamp: () => "" }));
-vi.mock("../files/FileMarkdownPreview", () => ({
-  useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
+vi.mock("../threads/CopyTextButton", () => ({ CopyTextButton: () => null }));
+vi.mock("../threads/CollapsibleUserMessageBody", () => ({
+  CollapsibleUserMessageBody: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../threads/use-visible-second-clock", () => ({ useVisibleSecondClock: () => 0 }));
+vi.mock("../threads/threadMarkdownStyles", () => ({
+  hasWideMessageBlock: () => false,
+  useThreadMarkdownStyles: () => ({ user: {}, assistant: {} }),
+  useUserBubbleColor: () => "",
 }));
 vi.mock("../../native/SelectableMarkdownText", () => ({
   SelectableMarkdownText: (props: { markdown: string; onCiteText?: (text: string) => void }) => {

@@ -54,6 +54,12 @@ import {
   worktreeSetupHandedOff,
   type WorktreeSetupCardProps,
 } from "./worktree-setup-card";
+import {
+  hasWideMessageBlock,
+  type MarkdownStyleSet,
+  type MarkdownStyleSets,
+  useThreadMarkdownStyles,
+} from "./threadMarkdownStyles";
 import * as Haptics from "expo-haptics";
 import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
@@ -184,7 +190,6 @@ import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./mar
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
 import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
-import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
 import Animated, { FadeIn, FadeInDown, type SharedValue } from "react-native-reanimated";
@@ -194,14 +199,12 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { splitMarkdownDetails } from "../../lib/markdownDetails";
 import { markdownReferenceDefinitions, withReferenceDefinitions } from "../../lib/markdownDocument";
-import { hasWideMarkdownBlock } from "../../lib/wideMarkdownBlocks";
 import {
   SelectableMarkdownText,
   type MarkdownFileContextMenu,
   type MarkdownImageRenderer,
   type MarkdownImageSourceResolver,
   type MarkdownLinkCustomization,
-  type NativeMarkdownTextStyle,
   type SelectableMarkdownSkill,
 } from "../../native/SelectableMarkdownText";
 
@@ -213,6 +216,7 @@ import {
   mediaVideoThumbnailKey,
   type MediaVideoPreviewSource,
 } from "../../lib/videoPreviewSource";
+import { LoadEarlierControl } from "./LoadEarlierControl";
 import { CopyTextButton } from "./CopyTextButton";
 import { Menu } from "../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
@@ -234,7 +238,6 @@ import {
   type LayoutVariant,
 } from "../../lib/layout";
 import { uuidv4 } from "../../lib/uuid";
-import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import {
@@ -353,12 +356,6 @@ const linkedThreadEnvironmentIds = (markdown: string, environmentId: Environment
   hasThreadLinks(markdown)
     ? threadLinkRefs(markdown, environmentId).map((ref) => ref.environmentId)
     : [];
-
-const WIDE_MARKDOWN_BLOCK_OPTIONS = {
-  // iOS blockquotes and selectable text measure separately; definite bubble width matches UIKit's drawing width.
-  includeBlockquotes: Platform.OS === "ios",
-  includeOrderedLists: Platform.OS === "android",
-} as const;
 
 const TURN_FOLD_HEIGHT = 42;
 const FEED_PADDING_TOP = 12;
@@ -1281,15 +1278,6 @@ interface MarkdownLinkHandlers {
   readonly linkCustomization?: (href: string) => MarkdownLinkCustomization | undefined;
 }
 
-interface MarkdownStyleSets {
-  readonly user: MarkdownStyleSet;
-  readonly assistant: MarkdownStyleSet;
-}
-
-interface MarkdownStyleSet {
-  readonly nativeTextStyle: NativeMarkdownTextStyle;
-}
-
 const ARTIFACT_TEMPLATE_SYMBOL_BY_KIND: Record<
   CodexArtifactTemplate["artifactKind"],
   AppSymbolName
@@ -1579,81 +1567,6 @@ function MarkdownDetailsFold(props: {
       {expanded ? <View className="pb-3 pl-5">{props.children}</View> : null}
     </View>
   );
-}
-
-function useMarkdownStyles(): MarkdownStyleSets {
-  const { appearance, fontFamilies, monoFontFamily } = useAppearancePreferences();
-  const nativeMarkdownTypography = resolveNativeMarkdownTypography(appearance.baseFontSize);
-  const theme = useUniwindTheme();
-  const markdownBodyColor = theme["--color-md-body"];
-  const markdownStrongColor = theme["--color-md-strong"];
-  const markdownLinkColor = theme["--color-md-link"];
-  const markdownBlockquoteBorder = theme["--color-md-blockquote-border"];
-  const markdownCodeBg = theme["--color-md-code-bg"];
-  const markdownCodeText = theme["--color-md-code-text"];
-  const markdownInlineCodeText = theme["--color-foreground-secondary"];
-  const markdownHrColor = theme["--color-md-hr"];
-  // Native chip drawing parses opaque hex only, and this role is translucent.
-  const contextChipBorderColor = flattenThemeColor(
-    theme["--color-border"],
-    theme["--color-user-bubble"],
-  );
-  const markdownUserBodyColor = theme["--color-user-bubble-foreground"];
-  const markdownUserCodeBg = theme["--color-md-user-code-bg"];
-  const markdownUserCodeText = theme["--color-md-user-code-text"];
-  const markdownUserInlineCodeText = theme["--color-user-bubble-foreground-muted"];
-  const markdownUserFenceBg = theme["--color-md-user-fence-bg"];
-  const regularFontFamily = fontFamilies.regular;
-  const boldFontFamily = fontFamilies.bold;
-
-  return {
-    user: {
-      nativeTextStyle: {
-        color: markdownUserBodyColor,
-        strongColor: markdownUserBodyColor,
-        mutedColor: markdownUserBodyColor,
-        linkColor: themeColorWithContrast(markdownLinkColor, theme["--color-user-bubble"]),
-        inlineCodeColor: markdownUserInlineCodeText,
-        codeColor: markdownUserCodeText,
-        codeBackgroundColor: markdownUserCodeBg,
-        codeBlockBackgroundColor: markdownUserFenceBg,
-        fileTextColor: markdownUserBodyColor,
-        quoteMarkerColor: markdownUserBodyColor,
-        dividerColor: markdownUserBodyColor,
-        contextChipBorderColor,
-        fontSize: nativeMarkdownTypography.fontSize,
-        lineHeight: nativeMarkdownTypography.lineHeight,
-        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
-        fontFamily: regularFontFamily,
-        headingFontFamily: boldFontFamily,
-        boldFontFamily,
-        monoFontFamily,
-      },
-    },
-    assistant: {
-      nativeTextStyle: {
-        color: markdownBodyColor,
-        strongColor: markdownStrongColor,
-        mutedColor: markdownBodyColor,
-        linkColor: markdownLinkColor,
-        inlineCodeColor: markdownInlineCodeText,
-        codeColor: markdownCodeText,
-        codeBackgroundColor: markdownCodeBg,
-        codeBlockBackgroundColor: markdownCodeBg,
-        fileTextColor: markdownCodeText,
-        quoteMarkerColor: markdownBlockquoteBorder,
-        dividerColor: markdownHrColor,
-        contextChipBorderColor,
-        fontSize: nativeMarkdownTypography.fontSize,
-        lineHeight: nativeMarkdownTypography.lineHeight,
-        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
-        fontFamily: regularFontFamily,
-        headingFontFamily: boldFontFamily,
-        boldFontFamily,
-        monoFontFamily,
-      },
-    },
-  };
 }
 
 /** Messages from other agents fold to one line so the user's own messages stay easy to find. */
@@ -2316,7 +2229,7 @@ function renderFeedEntry(
     const attachments = message.attachments ?? [];
     const hasReviewCommentContext = presentation.text.includes("<review_comment");
     // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
-    const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
+    const hasWideBlock = hasWideMessageBlock(renderedText);
     const assistantTurnStillInProgress =
       message.role === "assistant" &&
       props.unsettledTurnId !== null &&
@@ -3779,7 +3692,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       />
     ) : null;
   };
-  const markdownStyles = useMarkdownStyles();
+  const markdownStyles = useThreadMarkdownStyles();
   const renderReasoning = (text: string) => (
     <AssistantMarkdownContent
       markdown={text}
@@ -4454,9 +4367,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 ) : setupAnchorIndex < 0 && props.preparingWorktree ? (
                   <WorktreePreparingHeader />
                 ) : null}
-                {props.historyControls ? (
-                  <ThreadFeedLoadEarlierControl {...props.historyControls} />
-                ) : null}
+                {props.historyControls ? <LoadEarlierControl {...props.historyControls} /> : null}
               </>
             }
             ListFooterComponent={
@@ -4516,37 +4427,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     </PresentationSource>
   );
 });
-
-function ThreadFeedLoadEarlierControl(props: ThreadFeedHistoryControls) {
-  const gt = useGT();
-  const theme = useUniwindTheme();
-  const mutedColor = theme["--color-icon-subtle"];
-  if (!props.hasMoreHistory && props.error === null) {
-    return null;
-  }
-  return (
-    <View className="mb-3 items-center gap-1.5 px-2">
-      {props.hasMoreHistory ? (
-        <View className="self-center">
-          <Button
-            label={props.loading ? gt("Loading earlier activity…") : gt("Load earlier activity")}
-            tone="secondary"
-            accessibilityLabel={gt("Load earlier activity")}
-            disabled={props.loading}
-            onPress={props.onLoadEarlier}
-            icon="chevron.up"
-            loading={props.loading}
-          />
-        </View>
-      ) : null}
-      {props.error !== null ? (
-        <Text className="text-center text-xs" style={{ color: mutedColor }}>
-          {props.error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
 
 function MessageImageGalleryScope(props: {
   entry: ThreadFeedRow;

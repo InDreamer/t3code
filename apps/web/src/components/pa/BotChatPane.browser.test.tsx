@@ -270,7 +270,7 @@ it.each(["complete", "switched", "queued", "voice"] as const)(
     expect(flow.select).not.toHaveBeenCalled();
     expect(flow.read).toHaveBeenCalledWith(bot.botId, "deep", { limit: 50 });
     await screen.getByRole("textbox").fill("focus on tests");
-    await screen.getByRole("button", { name: "Steer the current turn" }).click();
+    await screen.getByRole("button", { name: "Steer message" }).click();
     expect(flow.steer).toHaveBeenCalledWith(bot.botId, "deep", "focus on tests");
     if (scenario === "complete") {
       await act(() =>
@@ -372,7 +372,7 @@ it("settles the live reply when a delivered steer supersedes the outstanding his
   const flow = setup(spies);
   await using screen = await render(flow.view("deep"));
   await screen.getByRole("textbox").fill("focus");
-  await screen.getByRole("button", { name: "Steer the current turn" }).click();
+  await screen.getByRole("button", { name: "Steer message" }).click();
   const text = "The persisted answer.";
   const delayed = Promise.withResolvers<Awaited<ReturnType<typeof paApi.getMessages>>>();
   const history = {
@@ -431,7 +431,7 @@ it("reuses an uncertain new-conversation request from the picker", async () => {
     });
   await using screen = await render(flow.view("deep"));
   for (let i = 0; i < 2; i++) {
-    await screen.getByRole("button", { name: "Session", exact: true }).click();
+    await screen.getByRole("button", { name: "Conversation", exact: true }).click();
     await page.getByRole("button", { name: "New conversation", exact: true }).click();
   }
   expect(create).toHaveBeenCalledTimes(2);
@@ -598,8 +598,10 @@ it("drops clarify answers after the request resolves or the session changes", as
         },
       }),
     );
-  const answer = screen.getByRole("textbox", { name: "Custom answer" });
+  const answer = screen.getByRole("textbox");
+  await answer.fill("waiting draft");
   await open("deep");
+  await expectDraft(screen, "");
   await answer.fill("first");
   await act(() =>
     flow.emit({
@@ -609,12 +611,13 @@ it("drops clarify answers after the request resolves or the session changes", as
       resumeToken: "end",
     }),
   );
+  await expectDraft(screen, "waiting draft");
   await open("deep");
-  await expect.element(answer).toHaveValue("");
+  await expectDraft(screen, "");
   await answer.fill("second");
   await screen.rerender(flow.view("other"));
   await open("other");
-  await expect.element(answer).toHaveValue("");
+  await expectDraft(screen, "");
 });
 
 it("leaves ordinary secret inputs unlimited and applies the PA response limit", async () => {
@@ -705,7 +708,7 @@ it("shows a credential request as read-only without provider management permissi
   );
   await expect.element(screen.getByText(/You need permission to operate this chat/)).toBeVisible();
   expect(screen.container.querySelector('input[type="password"]')).toBeNull();
-  expect(screen.getByRole("button", { name: "Skip" }).elements()).toHaveLength(0);
+  expect(screen.getByRole("button", { name: "Decline" }).elements()).toHaveLength(0);
 });
 
 it("keeps the URL session through a connection error and falls back after NotFound", async () => {
@@ -744,7 +747,7 @@ it("keeps the rename error in the picker and refocuses the title for a retry", a
     .mockRejectedValueOnce(new PaError({ reason: "Unavailable", message: "lost reply" }))
     .mockResolvedValue({ sessionId: "deep", title: "Plans" });
   await using screen = await render(flow.view("deep"));
-  await screen.getByRole("button", { name: "T3 Web", exact: true }).click();
+  await screen.getByRole("button", { name: "Trip", exact: true }).click();
   await page.getByRole("button", { name: "Rename conversation" }).click();
   const title = page.getByRole("textbox", { name: "Conversation title" });
   await title.fill("Plans");
@@ -928,7 +931,7 @@ it("does not invoke stale onSessionSelected navigation after unmounting a bot wh
 
   {
     await using screen = await render(flow.view("deep"));
-    await screen.getByRole("button", { name: "Primary conversation" }).click();
+    await screen.getByRole("button", { name: "Deep", exact: true }).click();
     await page.getByRole("button", { name: "New conversation", exact: true }).click();
   }
 
@@ -1036,22 +1039,15 @@ it("sends the finished transcript when Send is pressed mid-recording", async () 
   enableVoice(spies);
   await using screen = await render(flow.view("deep"));
   await screen.getByRole("button", { name: "Start voice input" }).click();
-  await screen.getByRole("button", { name: "Send" }).click();
+  await screen.getByRole("button", { name: "Steer message" }).click();
   expect(voice.queued).not.toBeNull();
-  expect(flow.send).not.toHaveBeenCalled();
+  expect(flow.steer).not.toHaveBeenCalled();
 
   await act(() => {
     finishDictation("plan the release", 16);
     voice.queued?.("plan the release");
   });
-  expect(flow.send).toHaveBeenCalledWith(
-    bot.botId,
-    "deep",
-    "plan the release",
-    expect.any(String),
-    true,
-    [],
-  );
+  expect(flow.steer).toHaveBeenCalledWith(bot.botId, "deep", "plan the release");
   await expectDraft(screen, "");
 });
 
@@ -1076,7 +1072,7 @@ it("cites a Bot reply into the draft and jumps back to it from the sent quote", 
   );
   await userEvent.tripleClick(screen.getByText(reply));
   await page.getByRole("button", { name: "Cite selection in composer" }).click();
-  await screen.getByRole("button", { name: "Send" }).click();
+  await screen.getByRole("button", { name: "Submit message" }).click();
   expect(flow.send).toHaveBeenCalledOnce();
   const sent = flow.send.mock.calls[0]![2];
   expect(sent).toMatch(/^\[Assistant quote\]\(t3-citation:\/\/v1\//);
@@ -1105,26 +1101,29 @@ it("cites a Bot reply into the draft and jumps back to it from the sent quote", 
   expect(CSS.highlights.has("t3-assistant-citation")).toBe(true);
 });
 
-it("lights the composer edge only once the session reports its context usage", async () => {
+it("offers conversation details only once the engine reports tasks or context usage", async () => {
   using spies = new DisposableStack();
   const flow = setup(spies);
   await using screen = await render(flow.view("deep"));
-  const edge = () => screen.container.querySelector("[data-pa-context-edge]");
-  expect(edge()).toBeNull();
-  await act(() =>
+  const toggle = screen.getByRole("button", { name: "Toggle conversation details" });
+  await expect.element(toggle).not.toBeInTheDocument();
+  await act(() => {
     flow.emit({
       type: "usage.updated",
       sessionId: "deep",
       resumeToken: "u",
       usage: { contextUsed: 90_000, contextMax: 100_000, contextPercent: 90 },
-    }),
-  );
-  await expect
-    .element(screen.getByRole("button", { name: /^Context usage/ }))
-    .toHaveAttribute("data-pa-context-edge");
-  expect(edge()?.querySelector(".border-warning")).not.toBeNull();
-  // The header no longer carries its own context gauge.
-  expect(screen.container.querySelector("header [data-pa-context-edge]")).toBeNull();
+    });
+    flow.emit({
+      type: "todos.updated",
+      sessionId: "deep",
+      resumeToken: "t",
+      todos: { revision: 1, items: [{ id: "1", text: "Fix the build", status: "in_progress" }] },
+    });
+  });
+  await toggle.click();
+  await expect.element(page.getByRole("listitem").getByText(/Fix the build/)).toBeVisible();
+  await expect.element(page.getByText("90k / 100k")).toBeVisible();
 });
 
 it("answers a clarify question by option or by custom text, never both", async () => {
@@ -1140,21 +1139,53 @@ it("answers a clarify question by option or by custom text, never both", async (
       request: {
         kind: "clarify",
         requestId: "pick",
-        title: "Which branch?",
+        title: "Clarification requested",
         detail: "Which branch?",
         questions: [{ id: "branch", prompt: "Which branch?", options: ["main", "release"] }],
       },
     }),
   );
   expect(screen.getByText("Which branch?").elements()).toHaveLength(1);
-  const custom = screen.getByRole("textbox", { name: "Custom answer" });
-  await custom.fill("hotfix");
-  await userEvent.keyboard("{Tab}");
-  await userEvent.keyboard("2");
-  await expect.element(custom).toHaveValue("");
-  await screen.getByRole("button", { name: "Submit answers" }).click();
+  await screen.getByRole("textbox").fill("hotfix");
+  await screen.getByRole("button", { name: /release/ }).click();
+  await expectDraft(screen, "");
+  await vi.waitFor(() =>
+    expect(respond).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: "pick", answers: { branch: "release" } }),
+    ),
+  );
+});
+
+it("answers approvals in the timeline and leaves the composer's button to Stop", async () => {
+  using spies = new DisposableStack();
+  const flow = setup(spies);
+  const respond = spies.use(vi.spyOn(paApi, "respondRequest")).mockResolvedValue(undefined);
+  await using screen = await render(flow.view("deep"));
+  await screen.getByRole("textbox").fill("and then deploy");
+  await act(() =>
+    flow.emit({
+      type: "request.opened",
+      sessionId: "deep",
+      resumeToken: "a",
+      request: {
+        kind: "approval",
+        requestId: "run",
+        title: "Approval requested",
+        detail: "",
+        command: "rm -rf build",
+        options: [
+          { id: "once", label: "Allow once", intent: "allow" },
+          { id: "always", label: "Always allow", intent: "allow" },
+          { id: "deny", label: "Deny", intent: "deny" },
+        ],
+      },
+    }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
+  await expect.element(screen.getByText("Always allow")).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Allow once" }).click();
   expect(respond).toHaveBeenCalledWith(
-    expect.objectContaining({ requestId: "pick", answers: { branch: "release" } }),
+    expect.objectContaining({ requestId: "run", decision: "once" }),
   );
 });
 

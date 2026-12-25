@@ -60,7 +60,6 @@ it("gates a working avatar on both row and page visibility, including when the r
         <PaBotRow
           bot={bot}
           preview=""
-          time=""
           selected={false}
           sidebar={false}
           visible={visible}

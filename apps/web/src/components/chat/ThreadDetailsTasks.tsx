@@ -20,7 +20,13 @@ export function ThreadDetailsTasks({
   plan,
   compact,
 }: {
-  readonly plan: TaskListPlan;
+  readonly plan: {
+    readonly steps: ReadonlyArray<
+      Pick<TaskListPlan["steps"][number], "text" | "status" | "durationMs"> & {
+        readonly id: string;
+      }
+    >;
+  };
   readonly compact: boolean;
 }) {
   const gt = useGT();

@@ -321,6 +321,7 @@ vi.mock("../../../state/workspace", () => ({
 }));
 vi.mock("./useSearchScrollRestoration", () => ({ useSearchScrollRestoration: () => undefined }));
 vi.mock("./useSelectWorkspaceDetail", () => ({ useSelectWorkspaceDetail: () => vi.fn() }));
+vi.mock("../../threads/ThreadListV2Section", () => ({ ThreadListV2Section: () => null }));
 vi.mock("../../threads/useMessageTimeFormatter", () => ({ useMessageTimeFormatter: () => String }));
 vi.mock("../../pa/paApi", () => ({}));
 vi.mock("../../pa/PaBotRow", () => ({

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolvePaComposerSendMode } from "@t3tools/client-runtime/pa/composer";
 import { paProviderIconKey } from "@t3tools/client-runtime/pa/models";
+import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
 import {
   isCompletePaSlashCommand,
@@ -10,18 +11,24 @@ import {
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { fitsPaMessageLimits } from "@t3tools/shared/paCitations";
 import {
-  AuthProvidersManageScope,
   EnvironmentId,
   type AssistantCitation,
   type PaBotSummary,
   type PaCapabilities,
   type PaSlashCommand,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { AsyncResult } from "effect/reactivity";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
-import Animated from "react-native-reanimated";
+import Animated, {
+  FadeInDown,
+  FadeOut,
+  useDerivedValue,
+  type DerivedValue,
+  type SharedValue,
+} from "react-native-reanimated";
 
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
 import {
@@ -43,15 +50,22 @@ import {
   ComposerToolbarRow,
 } from "../../components/ComposerToolbar";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../../lib/followUpBehavior";
 import { useMountedRef } from "../../lib/useMountedRef";
-import { useEnvironmentScope } from "../../state/session";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
+import {
+  CompactComposerAttachments,
+  COMPOSER_ATTACHMENT_ENTERING,
+} from "../threads/CompactComposerAttachments";
 import { ComposerAttachmentButton } from "../threads/ComposerAttachmentButton";
+import { ComposerErrorNotice } from "../threads/ComposerErrorNotice";
 import { ComposerPopoverAnchor } from "../threads/ComposerPopoverAnchor";
+import { resolveComposerSendPresentation } from "../threads/composerSendPresentation";
+import { FOLLOW_UP_ACTION_LABEL, SendActionButton } from "../threads/SendActionButton";
 import {
   ComposerDictationCancelAction,
   ComposerDictationDraftContent,
@@ -65,30 +79,16 @@ import { useVoiceInputController } from "../voice-input/useVoiceInputController"
 import { voiceInputAtom } from "../voice-input/VoiceInputProvider";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import { paBotChatView, type PaBotChat, type PaBotChatState } from "./paBotChat";
-import {
-  PaApprovalRequestCard,
-  PaClarifyRequestCard,
-  PaSecretRequestCard,
-  PaSecretRequestDenied,
-} from "./PaRequestCards";
-import {
-  PaContextEdge,
-  PaContextPanel,
-  PaContextToggle,
-  PaQueueStrip,
-  PaTodoProgress,
-} from "./PaSessionStatus";
+import { PaApprovalRequestCard, PaClarifyRequestCard } from "./PaRequestCards";
 import { PaSlashCommandPopover } from "./PaSlashCommandPopover";
 import { usePaAttachments } from "./usePaAttachments";
 
 const EDITOR_LEADING_INSET = 14;
+const COMPOSER_TOP_PADDING = 6;
 /** The composer's own height that a card above it leaves room for. */
 const COMPOSER_SURFACE_ALLOWANCE = 72;
 
-/**
- * The Bot page's foot: the session's status, open requests and errors above a composer that
- * sends, queues behind a running turn, steers it, or stops it.
- */
+/** The Bot page's foot: an open request or an error above the composer, as in Code's chat. */
 export function PaComposer(props: {
   readonly environmentId: string;
   readonly bot: PaBotSummary;
@@ -97,7 +97,6 @@ export function PaComposer(props: {
   readonly sending: boolean;
   readonly slashCommands: PaBotChatState["slashCommands"];
   readonly respondingIds: PaBotChatState["respondingIds"];
-  readonly queueBusyIds: PaBotChatState["queueBusyIds"];
   readonly clarifyAnswers: PaBotChatState["clarifyAnswers"];
   readonly view: Pick<
     ReturnType<typeof paBotChatView>,
@@ -112,7 +111,10 @@ export function PaComposer(props: {
   readonly reasoningLabel: string | null;
   readonly bottomInset: number;
   /** The tallest a request card may grow between the header and the keyboard. */
-  readonly requestMaxHeight: number;
+  readonly requestMaxHeight: DerivedValue<number>;
+  /** Raises the floating controls over an open question. */
+  readonly questionLift: SharedValue<number>;
+  readonly onQuestionCoverageChange: (coverage: number) => void;
   readonly contentMaxWidth?: number;
   readonly onOpenModel: () => void;
   readonly onHeightChange: (height: number) => void;
@@ -126,6 +128,7 @@ export function PaComposer(props: {
   readonly onGoToCitation: (citation: AssistantCitation) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const { chat, view, capabilities } = props;
   const editorRef = useRef<ComposerEditorHandle>(null);
   const inFlight = useRef(false);
@@ -133,25 +136,26 @@ export function PaComposer(props: {
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
   const [selection, setSelection] = useState<ComposerEditorSelection>({ start: 0, end: 0 });
   const [focused, setFocused] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
   const bodyText = useComposerTextRole();
   const textStyle = useComposerTextStyle(bodyText);
   const chrome = useComposerChrome();
   const draft = view.draft;
   const compactEditor = useCompactComposerEditor(bodyText, draft, Platform.OS === "ios" && focused);
   const uploads = usePaAttachments(props.environmentId, capabilities?.attachments);
-  const canManageProviders = useEnvironmentScope(
-    EnvironmentId.make(props.environmentId),
-    AuthProvidersManageScope,
-  );
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const followUpBehavior = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.followUpBehavior ?? DEFAULT_FOLLOW_UP_BEHAVIOR)
+    : DEFAULT_FOLLOW_UP_BEHAVIOR;
   const disabled = view.sessionId === null || !props.canOperate;
-  const busy = props.sending || uploads.uploading;
+  const [rowWidth, setRowWidth] = useState(0);
+  const busy = props.sending || uploads.uploading || uploads.pastingCount > 0;
   // A recording belongs to the session it started in, even after the page shows another one.
   const voiceSessionId = view.sessionId;
   const ownerKey = voiceSessionId
     ? JSON.stringify(["pa", props.environmentId, props.bot.botId, voiceSessionId])
     : null;
-  const request = view.liveTurn.openRequests[0] ?? null;
+  // A secret prompt sits in the timeline, as in Code.
+  const request = view.liveTurn.openRequests.find((item) => item.kind !== "secret") ?? null;
   // A question takes the composer's place, as in Code; nothing else can be sent meanwhile.
   const clarify = request?.kind === "clarify" ? request : null;
   // Dictation writes into the composer, so a question that replaces it also ends the recording.
@@ -217,12 +221,15 @@ export function PaComposer(props: {
   const clientAction = hasAttachments ? null : parsePaClientSlashAction(draft, commands);
   const isClientCommand = clientAction !== null;
   const liveTurn = view.liveTurn;
+  const canSteer = capabilities?.execution.steer === true && !hasAttachments;
   const sendMode = resolvePaComposerSendMode({
     running: view.running,
     draft,
     isClientCommand,
     hasOpenRequests: liveTurn.openRequests.length > 0,
     canQueue: capabilities?.execution.queue === true,
+    canSteer,
+    followUpBehavior,
     hasAttachments,
     attachmentsBlocked: hasAttachments && !uploads.enabled,
   });
@@ -234,14 +241,21 @@ export function PaComposer(props: {
     !locked &&
     hasDraft &&
     (props.canSelectModel || clientAction?.kind !== "model-picker");
+  const sendPresentation = resolveComposerSendPresentation(
+    {
+      editingQueuedMessage: false,
+      running: view.running && sendMode !== "send",
+      canSteer,
+      followUpBehavior,
+      deliveryDeferred: false,
+    },
+    messages,
+  );
   const canInterrupt = capabilities?.execution.interrupt !== false;
-  const canSteer =
-    !hasAttachments && sendMode === "queue" && capabilities?.execution.steer === true;
-  // While a turn runs with nothing to send, the primary slot is the stop button.
-  const showStopOnly =
-    view.running && !isClientCommand && canInterrupt && (!hasDraft || sendMode === "blocked");
+  // The turn takes nothing from this draft yet, so the one button stops it.
+  const showStopAction = view.running && canInterrupt && sendMode === "blocked";
 
-  const sendToSession = async (sessionId: string, steer: boolean) => {
+  const sendToSession = async (sessionId: string, followUp?: ActiveTurnComposerAction) => {
     const current = () =>
       mounted.current && !chat.isDisposed() && chat.getState().activeSessionId === sessionId;
     await editorRef.current?.flushPendingInput();
@@ -249,11 +263,6 @@ export function PaComposer(props: {
     const text = chat.getState().drafts[sessionId] ?? "";
     const action = parsePaClientSlashAction(text, commands);
     if (!hasAttachments && action?.kind === "model-picker" && !props.canSelectModel) return;
-    if (steer) {
-      props.onSend();
-      await chat.steer();
-      return;
-    }
     const attachments = await uploads.upload(chat.failedAttachmentKey(sessionId, text));
     if (!current() || attachments === null) return;
     const live = paBotChatView(chat.getState());
@@ -263,11 +272,18 @@ export function PaComposer(props: {
       isClientCommand: !attachments.length && action !== null,
       hasOpenRequests: live.liveTurn.openRequests.length > 0,
       canQueue: capabilities?.execution.queue === true,
+      canSteer: capabilities?.execution.steer === true,
+      followUpBehavior,
+      alternateModifier: followUp !== undefined && followUp !== followUpBehavior,
       hasAttachments: attachments.length > 0,
       attachmentsBlocked: !uploads.enabled && attachments.length > 0,
     });
     if (mode === "blocked") return;
     props.onSend();
+    if (mode === "steer") {
+      await chat.steer(text);
+      return;
+    }
     const accepted = await chat.send(text, {
       restoreDraft: true,
       queued: mode === "queue",
@@ -275,10 +291,10 @@ export function PaComposer(props: {
     });
     if (accepted && attachments.length) uploads.clear(attachments);
   };
-  const send = (steer = false) => {
+  const send = (followUp?: ActiveTurnComposerAction) => {
     if (!view.sessionId || !canSend || inFlight.current) return;
     inFlight.current = true;
-    return sendToSession(view.sessionId, steer).finally(() => {
+    return sendToSession(view.sessionId, followUp).finally(() => {
       inFlight.current = false;
     });
   };
@@ -342,13 +358,16 @@ export function PaComposer(props: {
       if (citeRef.current === citeIntoDraft) citeRef.current = null;
     };
   });
-  const cardAboveMaxHeight = Math.max(160, props.requestMaxHeight - COMPOSER_SURFACE_ALLOWANCE);
+  const { requestMaxHeight } = props;
+  const approvalMaxHeight = useDerivedValue(() =>
+    Math.max(160, requestMaxHeight.value - COMPOSER_SURFACE_ALLOWANCE),
+  );
   const stopButton = (
     <ComposerActionButton
       size={chrome.controlSize}
-      accessibilityLabel={gt("Stop generating")}
+      accessibilityLabel={gt("Stop agent")}
       icon="stop.fill"
-      variant={showStopOnly ? "danger" : undefined}
+      variant="danger"
       disabled={disabled}
       onPress={() => void chat.interrupt()}
     />
@@ -358,7 +377,10 @@ export function PaComposer(props: {
     <Animated.View
       onLayout={(event) => props.onHeightChange(event.nativeEvent.layout.height)}
       className="px-[12px] android:bg-screen"
-      style={{ paddingTop: 6, paddingBottom: props.bottomInset + COMPOSER_BOTTOM_GUTTER }}
+      style={{
+        paddingTop: COMPOSER_TOP_PADDING,
+        paddingBottom: props.bottomInset + COMPOSER_BOTTOM_GUTTER,
+      }}
     >
       <View
         className="absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90 android:hidden"
@@ -366,76 +388,41 @@ export function PaComposer(props: {
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       <View className="w-full gap-2 self-center" style={{ maxWidth: props.contentMaxWidth }}>
-        <PaTodoProgress todos={liveTurn.todos} />
-        <PaQueueStrip
-          items={liveTurn.queuedItems}
-          canOperate={props.canOperate}
-          canSteer={view.running && capabilities?.execution.steer === true && props.canOperate}
-          busyIds={props.queueBusyIds}
-          onSteer={(item) => void chat.manageQueuedItem(item, "steer")}
-          onCancel={(item) => void chat.manageQueuedItem(item, "cancel")}
-          onResolveUnknown={(item) => void chat.manageQueuedItem(item, "resolveUnknown")}
-        />
-        {contextOpen && !clarify ? <PaContextPanel usage={liveTurn.usage} /> : null}
-        {request && !clarify ? (
-          request.kind === "secret" ? (
-            disabled || !canManageProviders ? (
-              <PaSecretRequestDenied key={request.requestId} />
-            ) : (
-              <PaSecretRequestCard
-                key={request.requestId}
-                request={request}
-                maxHeight={cardAboveMaxHeight}
-                responding={props.respondingIds.has(request.requestId)}
-                onAnswer={(answer) => chat.respondSecret(request, answer)}
-              />
-            )
-          ) : (
-            <PaApprovalRequestCard
-              key={request.requestId}
-              request={request}
-              maxHeight={cardAboveMaxHeight}
-              responding={disabled || props.respondingIds.has(request.requestId)}
-              onRespond={(decision) => void chat.respondRequest(request, decision)}
-            />
-          )
-        ) : null}
-        {liveTurn.openRequests.length > 1 ? (
-          <Text className="px-3 text-2xs text-foreground-muted">
-            {gt("{count} more requests waiting", { count: liveTurn.openRequests.length - 1 })}
-          </Text>
-        ) : null}
         {error ? (
-          <View
-            accessibilityRole="alert"
-            className="flex-row items-start gap-2 rounded-xl border border-danger-border bg-card px-3 py-2.5"
+          <Animated.View
+            className="-mx-[12px] shrink-0"
+            entering={FadeInDown.duration(180)}
+            exiting={FadeOut.duration(120)}
           >
-            <SymbolView
-              name="exclamationmark.circle"
-              size={14}
-              tintColorClassName="accent-danger"
-            />
-            <Text selectable className="min-w-0 flex-1 text-xs text-danger">
-              {error}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt("Dismiss error")}
-              hitSlop={8}
-              onPress={() => {
+            <ComposerErrorNotice
+              message={error}
+              onDismiss={() => {
                 uploads.dismissError();
                 chat.dismissError();
               }}
-            >
-              <SymbolView name="xmark" size={11} tintColorClassName="accent-icon-muted" />
-            </Pressable>
-          </View>
+            />
+          </Animated.View>
+        ) : null}
+        {request && !clarify ? (
+          <PaApprovalRequestCard
+            key={request.requestId}
+            request={request}
+            maxHeight={approvalMaxHeight}
+            canOperate={!disabled}
+            responding={props.respondingIds.has(request.requestId)}
+            onRespond={(decision) => void chat.respondRequest(request, decision)}
+          />
         ) : null}
         {clarify ? (
           <PaClarifyRequestCard
             key={clarify.requestId}
+            environmentId={EnvironmentId.make(props.environmentId)}
             request={clarify}
-            maxHeight={props.requestMaxHeight}
+            maxHeight={requestMaxHeight}
+            topInset={COMPOSER_TOP_PADDING}
+            lift={props.questionLift}
+            onCoverageChange={props.onQuestionCoverageChange}
+            onInputFocusChange={props.onFocusChange}
             canOperate={!disabled}
             responding={props.respondingIds.has(clarify.requestId)}
             drafts={props.clarifyAnswers[clarify.requestId] ?? {}}
@@ -452,11 +439,6 @@ export function PaComposer(props: {
                 <PaSlashCommandPopover commands={matchingCommands} onSelect={pickCommand} />
               </ComposerPopoverAnchor>
             ) : null}
-            <PaContextToggle
-              usage={liveTurn.usage}
-              open={contextOpen}
-              onToggle={() => setContextOpen((open) => !open)}
-            />
             <ComposerSurface
               animateLayout={false}
               style={{
@@ -470,11 +452,16 @@ export function PaComposer(props: {
                 error={voiceInput.state.phase === "error" ? voiceInput.state.error : null}
                 onDismiss={voiceInput.cancel}
               />
-              {hasAttachments ? (
-                <View className="px-2 pt-2">
+              {focused && (hasAttachments || uploads.pastingCount > 0) ? (
+                <Animated.View
+                  className="px-[14px] pb-2.5 pt-2"
+                  entering={COMPOSER_ATTACHMENT_ENTERING}
+                  exiting={FadeOut.duration(120)}
+                >
                   <ComposerAttachmentStrip
                     environmentId={EnvironmentId.make(props.environmentId)}
                     attachments={uploads.items}
+                    pendingImageCount={uploads.pastingCount}
                     removalDisabled={busy || locked}
                     onRemove={(id) => {
                       if (!inFlight.current && !locked) uploads.remove(id);
@@ -488,11 +475,15 @@ export function PaComposer(props: {
                         mimeType: attachment.mimeType,
                       })
                     }
-                    imageSize={56}
                   />
-                </View>
+                </Animated.View>
               ) : null}
-              <View onLayout={compactEditor.onRowLayout}>
+              <View
+                onLayout={(event) => {
+                  compactEditor.onRowLayout(event);
+                  setRowWidth(event.nativeEvent.layout.width);
+                }}
+              >
                 <ComposerDictationDraftContent
                   className="flex-row items-end"
                   compact
@@ -517,7 +508,10 @@ export function PaComposer(props: {
                     className="min-w-0 flex-1"
                     onLayout={compactEditor.onEditorLayout}
                     style={[
-                      { minWidth: compactEditor.isExpanded ? 0 : INLINE_EDITOR_MIN_WIDTH },
+                      {
+                        minWidth:
+                          compactEditor.isExpanded || hasAttachments ? 0 : INLINE_EDITOR_MIN_WIDTH,
+                      },
                       compactEditor.containerStyle,
                       compactEditor.isExpanded ? { flex: 0, width: 0 } : undefined,
                     ]}
@@ -538,7 +532,7 @@ export function PaComposer(props: {
                       draftWithinLimit={fitsPaMessageLimits}
                       multiline
                       value={draft}
-                      readOnly={disabled || (busy && hasAttachments) || locked}
+                      readOnly={view.sessionId === null || (busy && hasAttachments) || locked}
                       selection={selection}
                       onChangeText={(text) => {
                         if (!locked && voiceSessionId !== null) {
@@ -546,6 +540,9 @@ export function PaComposer(props: {
                         }
                       }}
                       onSelectionChange={setSelection}
+                      onPasteImages={(uris) => {
+                        if (!disabled && !busy && !locked) void uploads.paste(uris);
+                      }}
                       placeholder={
                         slashCommands.length > 0
                           ? gt("Message {name}, or type / for commands…", { name: props.bot.name })
@@ -559,17 +556,34 @@ export function PaComposer(props: {
                         setFocused(false);
                         props.onFocusChange(false);
                       }}
-                      onSubmit={() => {
+                      onSubmit={(alternate) => {
                         const first = matchingCommands[0];
                         if (first && !isCompletePaSlashCommand(draft, slashCommands))
                           pickCommand(first);
-                        else void send();
+                        else {
+                          void send(
+                            alternate ? (sendPresentation.alternate ?? undefined) : undefined,
+                          );
+                        }
                       }}
-                      submitTitle={sendMode === "queue" ? gt("Queue") : gt("Send")}
+                      submitTitle={sendPresentation.label}
+                      alternateSubmitTitle={
+                        sendPresentation.alternate === null
+                          ? sendPresentation.label
+                          : messages(FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate])
+                      }
                       {...compactEditor.editorProps}
                       textStyle={textStyle}
                     />
                   </Animated.View>
+                  {!focused ? (
+                    <CompactComposerAttachments
+                      environmentId={EnvironmentId.make(props.environmentId)}
+                      attachments={uploads.items}
+                      rowWidth={rowWidth}
+                      onPressPreview={busy || locked ? undefined : setPreview}
+                    />
+                  ) : null}
                   <View
                     className="min-w-0 shrink flex-row items-center"
                     style={
@@ -604,24 +618,15 @@ export function PaComposer(props: {
                       onStart={() => void startDictation()}
                       onCancel={voiceInput.cancel}
                     />
-                    {view.running && !isClientCommand && canInterrupt ? stopButton : null}
-                    {canSteer && hasDraft ? (
-                      <ComposerActionButton
+                    {showStopAction ? (
+                      stopButton
+                    ) : (
+                      <SendActionButton
                         size={chrome.controlSize}
-                        accessibilityLabel={gt("Steer the current turn")}
-                        icon="arrow.turn.left.up"
+                        accessibilityLabel={sendPresentation.label}
+                        presentation={sendPresentation}
                         disabled={!canSend}
-                        onPress={() => void send(true)}
-                      />
-                    ) : null}
-                    {showStopOnly ? null : (
-                      <ComposerActionButton
-                        size={chrome.controlSize}
-                        accessibilityLabel={sendMode === "queue" ? gt("Queue message") : gt("Send")}
-                        icon={sendMode === "queue" ? "tray.and.arrow.down" : "arrow.up"}
-                        variant="primary"
-                        disabled={!canSend}
-                        onPress={() => void send()}
+                        onSend={(followUp) => void send(followUp)}
                       />
                     )}
                   </View>
@@ -666,13 +671,17 @@ export function PaComposer(props: {
                         onConfirm={voiceInput.stop}
                         onCancel={voiceInput.cancel}
                       />
-                      {view.running && !isClientCommand && canInterrupt ? stopButton : null}
+                      {showStopAction ? stopButton : null}
                     </View>
                   </ComposerToolbarRow>
                 </ComposerDictationToolbar>
               </Animated.View>
-              <PaContextEdge usage={liveTurn.usage} borderRadius={chrome.borderRadius} />
             </ComposerSurface>
+            {!props.canOperate ? (
+              <Text className="pt-2 text-xs text-foreground-muted">
+                <T>This connection cannot control this task. You can still edit your draft.</T>
+              </Text>
+            ) : null}
           </View>
         )}
       </View>

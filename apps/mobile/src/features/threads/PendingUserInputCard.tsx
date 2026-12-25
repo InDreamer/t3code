@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { QuestionAnswerInput } from "./QuestionAnswerInput";
 import { QuestionAttachments } from "./QuestionAttachments";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
@@ -40,7 +41,9 @@ import type { PendingUserInput } from "../../lib/threadActivity";
 
 export interface PendingUserInputCardProps {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  /** Null for a Bot's question: it has no workspace to link into and takes no attachments. */
+  readonly threadId: ThreadId | null;
+  readonly answerMaxLength?: number;
   readonly workspaceRoot: string | null;
   readonly canOperateThread: boolean;
   readonly pendingUserInput: PendingUserInput;
@@ -80,7 +83,7 @@ function proseDirectionStyle(text: string, setDirection: TextDirection | undefin
 function QuestionText(props: {
   readonly markdown: string;
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly threadId: ThreadId | null;
   readonly workspaceRoot: string | null;
   readonly setDirection: TextDirection | undefined;
   readonly preserveSoftBreaks?: boolean;
@@ -95,6 +98,7 @@ function QuestionText(props: {
       void openPullRequest(href);
       return;
     }
+    if (props.threadId === null) return;
     const path = resolveFileLinkPath(props.workspaceRoot, link.path);
     if (path === null) return;
     navigation.navigate("ThreadFile", {
@@ -361,7 +365,18 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   );
                 })}
               </View>
-              {question.allowCustomAnswer !== false ? (
+              {question.allowCustomAnswer === false ? null : props.threadId === null ? (
+                <QuestionAnswerInput
+                  key={`${props.pendingUserInput.requestId}:${question.id}`}
+                  maxLength={props.answerMaxLength}
+                  disabled={responseDisabled || !props.canOperateThread}
+                  value={draft?.customAnswer ?? ""}
+                  onChangeText={(value) =>
+                    props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
+                  }
+                  onInputFocusChange={props.onInputFocusChange}
+                />
+              ) : (
                 <QuestionAttachments
                   key={`${props.pendingUserInput.requestId}:${question.id}`}
                   requestId={props.pendingUserInput.requestId}
@@ -374,7 +389,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
                   }
                   onInputFocusChange={props.onInputFocusChange}
                 />
-              ) : null}
+              )}
             </View>
           );
         })}

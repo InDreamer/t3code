@@ -1,14 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { paBotChatView, type PaSecretAnswer } from "@t3tools/client-runtime/pa/bot-chat";
+import { paBotChatView } from "@t3tools/client-runtime/pa/bot-chat";
 import { paLiveTurnScrollSignature, selectPaQuickCommands } from "@t3tools/client-runtime/pa/chat";
 import {
   formatPaSessionSource,
   summarizePaLiveActivity,
 } from "@t3tools/client-runtime/pa/presentation";
-import { parsePaClientSlashAction } from "@t3tools/client-runtime/pa/slash";
 import { paCitationThreadId, parsePaCitationThreadId } from "@t3tools/shared/paCitations";
 import {
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   ThreadId,
   type AssistantCitation,
   type PaBotSummary,
@@ -30,14 +30,22 @@ import {
   useEnvironment,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import { AssistantCitationOpenContext } from "../chat/AssistantCitationChip";
 import { AssistantSelectionToolbar } from "../chat/AssistantSelectionToolbar";
+import { ThreadErrorBanner } from "../chat/ThreadErrorBanner";
 import { ScrollToEndButton } from "../chat/TimelineOverlays";
+import { WorkLogBlock } from "../chat/WorkLog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+  WorkspaceBreadcrumbText,
+} from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { BotAvatar } from "./BotAvatar";
 import {
@@ -47,8 +55,11 @@ import {
 } from "./paApi";
 import { findPaCitationSource, revealPaCitation } from "./paCitationReveal";
 import { PaComposer, type PaComposerCite } from "./PaComposer";
+import { PaQueuedMessages } from "./PaQueuedMessages";
+import { PaApprovalRow } from "./PaRequestRows";
+import { PaSecretRequestForm } from "./PaSecretRequestForm";
+import { PaSessionDetails } from "./PaSessionDetails";
 import { PaSessionPicker } from "./PaSessionPicker";
-import { PaQueueBar, PaTodoProgressBar } from "./PaSessionStatus";
 import {
   PaAssistantMessageRow,
   PaCompactionRow,
@@ -92,6 +103,7 @@ export function BotChatPane({
   const canSelectModel = useAtomValue(paSelectModelPermissionAtom(environmentId));
   const canMarkRead = useAtomValue(paUpdateMetaPermissionAtom(environmentId));
   const canOperate = useAtomValue(paSendPermissionAtom(environmentId));
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const readDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationReadScope);
   const [sessionsOpen, setSessionsOpen] = useState(false);
   const [modelPicker, setModelPicker] = useState({ open: false, query: "" });
@@ -116,7 +128,10 @@ export function BotChatPane({
   const olderForSession = view.older;
   const liveTurn = view.liveTurn;
   const running = view.running;
+  const online = bot.online && connected;
   const openRequests = liveTurn.openRequests;
+  const timelineRequests = openRequests.filter((request) => request.kind !== "clarify");
+  const composerDisabled = !activeSessionId || !canOperate || !connected || view.readDenied;
   const streamError = liveTurn.error;
   const timelineItems = view.timelineItems;
   const hasLiveTurn = view.hasLiveTurn;
@@ -410,12 +425,9 @@ export function BotChatPane({
     }
   };
 
-  const handleSteer = () => {
-    const text = draft.trim();
-    if (!canSelectModel && parsePaClientSlashAction(text, commands)?.kind === "model-picker") {
-      return;
-    }
-    void chat.steer();
+  const followNewestMessage = () => {
+    isNearBottomRef.current = true;
+    setScrolledUpForSession(null);
   };
 
   const controllerReasoning = activeSessionId ? state.sessionReasoning[activeSessionId] : undefined;
@@ -429,83 +441,65 @@ export function BotChatPane({
   return (
     <AssistantCitationOpenContext value={(citation) => void openCitation(citation)}>
       <div className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
-        <WorkspacePageHeader
-          electron={isElectron}
-          className="justify-between gap-2 border-b border-border/60"
-        >
-          <div className="flex min-w-0 items-center gap-2.5">
+        <WorkspacePageHeader electron={isElectron} className="justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
             <BotAvatar
               color={bot.avatarColor}
               shape={bot.avatarShape}
               avatarStyle={bot.avatarStyle}
               size="sm"
-              online={bot.online && connected}
+              online={online}
               running={running}
               visible={!covered}
               awaiting={openRequests.length > 0}
               starred={bot.isDefault}
             />
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="truncate text-sm font-semibold">{bot.name}</span>
-                <Badge variant="secondary" size="sm" className="hidden sm:inline-flex">
-                  {bot.engineLabel}
-                </Badge>
-              </div>
-              <div className="flex items-center gap-1.5 truncate text-2xs text-muted-foreground">
-                <span
-                  className={cn(
-                    "inline-block size-1.5 rounded-full",
-                    running
-                      ? "bg-warning"
-                      : bot.online && connected
-                        ? "bg-success"
-                        : "bg-muted-foreground/40",
-                  )}
+            <WorkspaceBreadcrumb ariaLabel={gt("Conversation breadcrumb")} className="flex-1">
+              <WorkspaceBreadcrumbItem className="shrink">
+                <WorkspaceBreadcrumbText>{bot.name}</WorkspaceBreadcrumbText>
+              </WorkspaceBreadcrumbItem>
+              <WorkspaceBreadcrumbSeparator>
+                <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+              </WorkspaceBreadcrumbSeparator>
+              <WorkspaceBreadcrumbItem current className="min-w-10 flex-1 gap-2">
+                <PaSessionPicker
+                  botId={bot.botId}
+                  open={sessionsOpen}
+                  onOpenChange={setSessionsOpen}
+                  triggerLabel={
+                    activeSession?.title ||
+                    (activeSession?.isPrimary ? gt("Primary conversation") : gt("Conversation"))
+                  }
+                  sessions={state.sessions}
+                  hasMoreSessions={state.sessionsCursor !== null}
+                  loadingMoreSessions={state.loadingMoreSessions}
+                  activeSessionId={activeSessionId}
+                  canCreateSession={canCreateSession}
+                  canRenameSession={canRenameSession}
+                  formatSourceLabel={formatSourceLabel}
+                  onSelectSession={(session) => {
+                    setSessionsOpen(false);
+                    chat.selectSession(session);
+                  }}
+                  onCreateSession={() => {
+                    setSessionsOpen(false);
+                    void chat.createSession();
+                  }}
+                  onLoadMoreSessions={() => void chat.loadMoreSessions()}
+                  onSessionRenamed={(sessionId, title) => chat.patchSession(sessionId, { title })}
+                  onError={(message) => chat.setError(message)}
                 />
-                <span className="truncate">
-                  {openRequests.length
-                    ? gt("Waiting for input")
-                    : running
-                      ? liveTurn.statusText || gt("Working…")
-                      : bot.model || bot.agentRef}
-                </span>
-              </div>
-            </div>
+                {online ? null : (
+                  <Badge variant="secondary" size="sm">
+                    <T>Offline</T>
+                  </Badge>
+                )}
+              </WorkspaceBreadcrumbItem>
+            </WorkspaceBreadcrumb>
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            <PaSessionPicker
-              botId={bot.botId}
-              open={sessionsOpen}
-              onOpenChange={setSessionsOpen}
-              triggerLabel={
-                activeSession
-                  ? activeSession.isPrimary
-                    ? gt("Primary conversation")
-                    : formatSourceLabel(activeSession.source)
-                  : gt("Session")
-              }
-              sessions={state.sessions}
-              hasMoreSessions={state.sessionsCursor !== null}
-              loadingMoreSessions={state.loadingMoreSessions}
-              activeSessionId={activeSessionId}
-              canCreateSession={canCreateSession}
-              canRenameSession={canRenameSession}
-              formatSourceLabel={formatSourceLabel}
-              onSelectSession={(session) => {
-                setSessionsOpen(false);
-                chat.selectSession(session);
-              }}
-              onCreateSession={() => {
-                setSessionsOpen(false);
-                void chat.createSession();
-              }}
-              onLoadMoreSessions={() => void chat.loadMoreSessions()}
-              onSessionRenamed={(sessionId, title) => chat.patchSession(sessionId, { title })}
-              onError={(message) => chat.setError(message)}
-            />
-
+            <PaSessionDetails todos={liveTurn.todos} usage={liveTurn.usage} />
             <Button
               type="button"
               size="icon"
@@ -521,6 +515,12 @@ export function BotChatPane({
 
         {/* The safe-area padding clears a landscape notch; the absolute composer lane adds its own. */}
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col pl-safe pr-safe">
+          <div className="chat-banner-lane pointer-events-none absolute top-0 z-30 flex flex-col">
+            <ThreadErrorBanner
+              error={streamError ?? state.initializationError}
+              onDismiss={() => chat.dismissError()}
+            />
+          </div>
           <div
             ref={(element) => {
               scrollContainerRef.current = element;
@@ -559,7 +559,7 @@ export function BotChatPane({
                     shape={bot.avatarShape}
                     avatarStyle={bot.avatarStyle}
                     size={keyboardOpen ? "md" : "lg"}
-                    online={bot.online && connected}
+                    online={online}
                     running={running}
                     visible={!covered}
                     awaiting={openRequests.length > 0}
@@ -664,6 +664,51 @@ export function BotChatPane({
 
               {hasLiveTurn && !view.readDenied ? <PaLiveTurnView liveTurn={liveTurn} /> : null}
 
+              {view.readDenied || timelineRequests.length === 0 ? null : (
+                <WorkLogBlock>
+                  {timelineRequests.map((request) =>
+                    request.kind === "approval" ? (
+                      <PaApprovalRow
+                        key={request.requestId}
+                        request={request}
+                        disabled={composerDisabled || state.respondingIds.has(request.requestId)}
+                        onRespond={(decision) => void chat.respondRequest(request, decision)}
+                      />
+                    ) : composerDisabled || !canManageProviders ? (
+                      <p
+                        key={request.requestId}
+                        className="py-1 text-sm text-muted-foreground"
+                        role="status"
+                      >
+                        <T>
+                          You need permission to operate this chat and manage providers to answer
+                          this credential request.
+                        </T>
+                      </p>
+                    ) : (
+                      <PaSecretRequestForm
+                        key={request.requestId}
+                        req={request}
+                        responding={state.respondingIds.has(request.requestId)}
+                        onAnswer={(answer) => chat.respondSecret(request, answer)}
+                      />
+                    ),
+                  )}
+                </WorkLogBlock>
+              )}
+
+              {view.readDenied ? null : (
+                <PaQueuedMessages
+                  items={liveTurn.queuedItems}
+                  canOperate={canOperate}
+                  canSteer={running && canSteer && canOperate}
+                  busyIds={state.queueBusyIds}
+                  onSteer={(item) => void chat.manageQueuedItem(item, "steer")}
+                  onCancel={(item) => void chat.manageQueuedItem(item, "cancel")}
+                  onResolveUnknown={(item) => void chat.manageQueuedItem(item, "resolveUnknown")}
+                />
+              )}
+
               <div ref={bottomRef} aria-hidden style={{ height: composerHeight + 20 }} />
             </div>
           </div>
@@ -699,43 +744,30 @@ export function BotChatPane({
               hasPaneDraft={Object.values(state.drafts).some((text) => text.trim().length > 0)}
               onDraftChange={(value) => chat.setDraft(value)}
               running={running}
+              turnKey={liveTurn.startedAt === null ? null : String(liveTurn.startedAt)}
               sending={state.sending}
-              disabled={!activeSessionId || !canOperate || !connected || view.readDenied}
+              canOperate={canOperate && activeSessionId !== null && !view.readDenied}
+              connected={connected}
+              disabled={composerDisabled}
               slashCommands={commands}
               openRequests={openRequests}
-              contextUsage={liveTurn.usage}
               respondingIds={state.respondingIds}
               canSelectModel={canSelectModel}
               clarifyDrafts={state.clarifyAnswers}
               onClarifyDraftChange={(requestId, questionId, value) =>
                 chat.setClarifyAnswer(requestId, questionId, value)
               }
-              onRespondRequest={(req, decision) => void chat.respondRequest(req, decision)}
+              onSubmitAnswers={(request) => void chat.respondRequest(request)}
               citeRef={citeRef}
-              onRespondSecret={(req, answer: PaSecretAnswer) => chat.respondSecret(req, answer)}
               onSend={({ textOverride, ...options }) => {
-                isNearBottomRef.current = true;
-                setScrolledUpForSession(null);
+                followNewestMessage();
                 return chat.send(undefined, { ...options, draftText: textOverride });
               }}
-              onSteer={handleSteer}
+              onSteer={(textOverride) => {
+                followNewestMessage();
+                void chat.steer(textOverride);
+              }}
               onInterrupt={() => void chat.interrupt()}
-              statusSlot={
-                <>
-                  <PaTodoProgressBar todos={liveTurn.todos} />
-                  <PaQueueBar
-                    items={liveTurn.queuedItems}
-                    canOperate={canOperate}
-                    canSteer={running && canSteer && canOperate}
-                    busyIds={state.queueBusyIds}
-                    onSteer={(item) => void chat.manageQueuedItem(item, "steer")}
-                    onCancel={(item) => void chat.manageQueuedItem(item, "cancel")}
-                    onResolveUnknown={(item) => void chat.manageQueuedItem(item, "resolveUnknown")}
-                  />
-                </>
-              }
-              error={streamError ?? state.initializationError}
-              onDismissError={() => chat.dismissError()}
               modelPickerOpen={modelPicker.open}
               onModelPickerOpenChange={(open) =>
                 setModelPicker((prev) => (open ? { ...prev, open } : { open: false, query: "" }))

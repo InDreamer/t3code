@@ -13,7 +13,7 @@ import {
   pushHooksApprovalRows,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages } from "gt-react-native";
-import { type ComponentRef, useRef, useState } from "react";
+import { type ComponentRef, type ReactNode, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -46,54 +46,46 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const [explanationOpen, setExplanationOpen] = useState(false);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
-  const detail =
-    !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
   return (
-    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
-      </Text>
-      <Text className="font-t3-bold text-lg text-foreground">
-        {pushHooks
+    <ApprovalCard
+      title={
+        pushHooks
           ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
-      </Text>
-      {pushHooks ? (
-        <View className="gap-1.5">
-          {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
-            <View key={index} className="gap-0.5">
-              <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
-              <Text selectable className="font-sans text-sm leading-normal text-foreground">
-                {row.name ? `${row.name}  ` : null}
-                <Text className="font-mono text-sm text-foreground">{row.code}</Text>
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : detail ? (
-        <>
-          {detail.hiddenLength > 0 ? (
-            <>
-              <ApprovalTextScroll parts={detail.parts} />
-              <Text className="font-sans text-xs leading-normal text-warning-foreground">
-                {gt(
-                  "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
-                  { count: detail.hiddenLength, hidden: detail.hiddenLength.toLocaleString() },
-                )}
-              </Text>
-              <ApprovalTextScroll parts={detail.tail} fromEnd />
-            </>
-          ) : (
-            <ApprovalTextParts parts={detail.parts} />
-          )}
-        </>
-      ) : null}
-      {props.approval.reason ? (
-        <Text className="font-sans text-xs leading-normal text-warning-foreground">
-          {props.approval.reason}
-        </Text>
-      ) : null}
+          : (props.approval.appName ?? props.approval.requestKind)
+      }
+      detail={
+        pushHooks ? (
+          <View className="gap-1.5">
+            {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
+              // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
+              <View key={index} className="gap-0.5">
+                <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
+                <Text selectable className="font-sans text-sm leading-normal text-foreground">
+                  {row.name ? `${row.name}  ` : null}
+                  <Text className="font-mono text-sm text-foreground">{row.code}</Text>
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : props.approval.detail ? (
+          <ApprovalDetail text={props.approval.detail} />
+        ) : null
+      }
+      reason={props.approval.reason}
+      choices={options.map((option) => ({
+        id: option.decision,
+        label: option.label,
+        role:
+          option.decision === "accept"
+            ? "accept"
+            : option.decision === "decline"
+              ? "decline"
+              : "more",
+      }))}
+      disabled={disabled}
+      canOperateThread={props.canOperateThread}
+      onChoose={(decision) => void props.onRespond(props.approval.requestId, decision)}
+    >
       {props.approval.fullAccessOverride ? (
         <Pressable
           accessibilityRole="button"
@@ -121,20 +113,52 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
       {warning ? (
         <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
       ) : null}
+    </ApprovalCard>
+  );
+}
+
+/** The approval card both chats draw; `children` are notes between the reason and the choices. */
+export function ApprovalCard<Id extends string>(props: {
+  readonly title: string;
+  readonly detail: ReactNode;
+  readonly reason: string | null | undefined;
+  readonly choices: ReadonlyArray<{
+    readonly id: Id;
+    readonly label: string;
+    readonly role: "accept" | "decline" | "more";
+  }>;
+  readonly disabled: boolean;
+  readonly canOperateThread: boolean;
+  readonly onChoose: (id: Id) => void;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
+      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+        <T>Approval needed</T>
+      </Text>
+      <Text className="font-t3-bold text-lg text-foreground">{props.title}</Text>
+      {props.detail}
+      {props.reason ? (
+        <Text className="font-sans text-xs leading-normal text-warning-foreground">
+          {props.reason}
+        </Text>
+      ) : null}
+      {props.children}
       <View className="gap-2">
-        {options.map((option) => (
+        {props.choices.map((choice) => (
           <Button
-            key={option.decision}
-            label={option.label}
+            key={choice.id}
+            label={choice.label}
             tone={
-              option.decision === "accept"
+              choice.role === "accept"
                 ? "primary"
-                : option.decision === "decline"
+                : choice.role === "decline"
                   ? "danger"
                   : "secondary"
             }
-            disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+            disabled={props.disabled || !props.canOperateThread}
+            onPress={() => props.onChoose(choice.id)}
             fullWidth
           />
         ))}
@@ -145,6 +169,25 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
         </Text>
       ) : null}
     </View>
+  );
+}
+
+/** What the agent asks to run, with both ends of a long text and a note about its middle. */
+export function ApprovalDetail(props: { readonly text: string }) {
+  const gt = useGT();
+  const detail = approvalTextParts(props.text);
+  if (detail.hiddenLength === 0) return <ApprovalTextParts parts={detail.parts} />;
+  return (
+    <>
+      <ApprovalTextScroll parts={detail.parts} />
+      <Text className="font-sans text-xs leading-normal text-warning-foreground">
+        {gt(
+          "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
+          { count: detail.hiddenLength, hidden: detail.hiddenLength.toLocaleString() },
+        )}
+      </Text>
+      <ApprovalTextScroll parts={detail.tail} fromEnd />
+    </>
   );
 }
 

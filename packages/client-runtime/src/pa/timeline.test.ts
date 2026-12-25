@@ -13,7 +13,6 @@ import {
   paNoticeMessage,
   reducePaStreamEvent,
   startPaLiveTurnLocally,
-  summarizePaTodos,
   summarizePaWorkGroup,
 } from "./timeline.ts";
 
@@ -429,15 +428,5 @@ describe("PA session state beside the live turn", () => {
     state = startPaLiveTurnLocally(state, 5_000);
     expect(state).toMatchObject({ phase: "running", startedAt: 5_000, queuedItems: [queued] });
     expect(startPaLiveTurnLocally(state, 9_000)).toBe(state);
-  });
-
-  it("summarizes todo progress without counting cancelled items", () => {
-    expect(summarizePaTodos(todos)).toEqual({
-      completed: 1,
-      total: 3,
-      active: { id: "2", text: "Fix", status: "in_progress" },
-    });
-    expect(summarizePaTodos({ revision: 3, items: [] })).toBeNull();
-    expect(summarizePaTodos(null)).toBeNull();
   });
 });

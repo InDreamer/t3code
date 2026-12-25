@@ -1,11 +1,27 @@
-import { act, useLayoutEffect, useRef, type ReactNode } from "react";
+import { act, useImperativeHandle, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { EnvironmentId } from "@t3tools/contracts";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { SecretTextInputProps } from "../../components/ui/SecretTextInput.types";
-import { PaClarifyRequestCard, PaSecretRequestCard } from "./PaRequestCards";
+import { PaApprovalRequestCard, PaClarifyRequestCard, PaSecretRequestCard } from "./PaRequestCards";
 
+vi.mock("react-native-reanimated", () => {
+  const Box = ({ children }: { children?: ReactNode }) => <section>{children}</section>;
+  return {
+    default: { View: Box, ScrollView: Box },
+    Easing: { out: () => undefined },
+    runOnJS: (callback: unknown) => callback,
+    useAnimatedReaction: () => undefined,
+    useAnimatedStyle: () => ({}),
+    useDerivedValue: () => ({ value: 1 }),
+    useSharedValue: (value: number) => ({ value, set: () => undefined }),
+    withTiming: (value: number) => value,
+  };
+});
 vi.mock("react-native", () => ({
+  Platform: { OS: "ios" },
+  Keyboard: { dismiss: () => undefined },
   View: ({ children, testID }: { children?: ReactNode; testID?: string }) => (
     <div data-testid={testID}>{children}</div>
   ),
@@ -38,19 +54,28 @@ vi.mock("../../components/ui/ControlPill", () => ({
 }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
-  AppTextInput: (props: {
-    accessibilityLabel: string;
-    value: string;
+  AppTextInput(props: {
+    ref: Ref<{ clear: () => void }>;
+    defaultValue: string;
     maxLength?: number;
     onChangeText: (value: string) => void;
-  }) => (
-    <input
-      aria-label={props.accessibilityLabel}
-      maxLength={props.maxLength}
-      value={props.value}
-      onChange={(event) => props.onChangeText(event.currentTarget.value)}
-    />
-  ),
+  }) {
+    const input = useRef<HTMLInputElement>(null);
+    useImperativeHandle(props.ref, () => ({
+      clear: () => {
+        input.current!.value = "";
+      },
+    }));
+    return (
+      <input
+        ref={input}
+        aria-label="Custom answer"
+        maxLength={props.maxLength}
+        defaultValue={props.defaultValue}
+        onInput={(event) => props.onChangeText(event.currentTarget.value)}
+      />
+    );
+  },
 }));
 vi.mock("../../components/ui/Button", () => ({
   Button: (props: { label: string; disabled?: boolean; onPress: () => void }) => (
@@ -59,8 +84,10 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../lib/copyTextWithHaptic", () => ({}));
-vi.mock("../../lib/openExternalUrl", () => ({ tryOpenWebLink: () => undefined }));
+vi.mock("../threads/QuestionAttachments", () => ({ QuestionAttachments: () => null }));
+vi.mock("../../state/entities", () => ({ useLiveThreadLinkLabels: (text: string) => text }));
+vi.mock("../../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => () => undefined }));
+vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("../files/FileMarkdownPreview", () => ({
   useMarkdownPreviewStyles: () => ({ nativeTextStyle: {} }),
 }));
@@ -113,7 +140,6 @@ it("advances to the next secret and includes the native Done event's final chara
           ],
         }}
         responding={false}
-        maxHeight={400}
         onAnswer={answer}
       />,
     ),
@@ -161,7 +187,12 @@ it("renders a clarify question once and keeps an option apart from a typed answe
           responding={false}
           canOperate
           drafts={drafts}
-          maxHeight={420}
+          environmentId={EnvironmentId.make("env")}
+          maxHeight={{ value: 420 } as never}
+          topInset={0}
+          lift={{ value: 0, set: () => undefined } as never}
+          onCoverageChange={() => undefined}
+          onInputFocusChange={() => undefined}
           onDraftChange={(questionId, draft) => {
             drafts = { ...drafts, [questionId]: draft };
             show();
@@ -184,12 +215,13 @@ it("renders a clarify question once and keeps an option apart from a typed answe
   const custom = container.querySelector<HTMLInputElement>('input[aria-label="Custom answer"]')!;
   expect(custom.maxLength).toBe(16000);
   act(() => {
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-    setValue.call(custom, "hotfix");
+    custom.value = "hotfix";
     custom.dispatchEvent(new Event("input", { bubbles: true }));
   });
   expect(drafts).toEqual({ q: { customAnswer: "hotfix" } });
-  act(() => container.querySelector<HTMLButtonElement>('button[aria-label="release"]')!.click());
+  const option = (label: string) =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
+  act(() => option("release").click());
   expect(drafts).toEqual({ q: { customAnswer: "", selectedOptionValues: ["release"] } });
   expect(custom.value).toBe("");
   expect(submitButton().disabled).toBe(false);
@@ -198,9 +230,39 @@ it("renders a clarify question once and keeps an option apart from a typed answe
 
   act(() => container.querySelector<HTMLButtonElement>('button[aria-label="Stop"]')!.click());
   expect(stop).toHaveBeenCalledOnce();
+});
+
+it("offers a Bot's approval choices with Code's card and sends the picked one", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const respond = vi.fn();
   act(() =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="Collapse user input"]')!.click(),
+    root.render(
+      <PaApprovalRequestCard
+        request={{
+          kind: "approval",
+          requestId: "run",
+          title: "Run command",
+          detail: "Needs network access",
+          command: "gh workflow run",
+          options: [
+            { id: "once", label: "Allow once", intent: "allow" },
+            { id: "deny", label: "Deny", intent: "deny" },
+          ],
+        }}
+        responding={false}
+        canOperate
+        maxHeight={{ value: 420 } as never}
+        onRespond={respond}
+      />,
+    ),
   );
-  expect(container.textContent).not.toContain("Question 1");
-  expect(container.textContent).toContain("User input needed");
+  expect(container.textContent).toContain("gh workflow run");
+  expect(container.textContent).toContain("Needs network access");
+  act(() =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === "Deny")!.click(),
+  );
+  expect(respond).toHaveBeenCalledWith("deny");
 });

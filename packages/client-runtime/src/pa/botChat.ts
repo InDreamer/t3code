@@ -1809,9 +1809,9 @@ export function createPaBotChat(input: {
     },
     send,
     /** Hands the draft to the running turn; one the turn ended too early to take is sent normally. */
-    async steer() {
+    async steer(draftText?: string) {
       const sessionId = state.activeSessionId;
-      const text = sessionId ? (getOwn(state.drafts, sessionId) ?? "").trim() : "";
+      const text = (draftText ?? (sessionId ? (getOwn(state.drafts, sessionId) ?? "") : "")).trim();
       if (!text || !sessionId || state.sending || !context.canOperate) return;
       if (!fitsPaMessageLimits(text)) {
         showError(sessionId, resolve(PA_MESSAGE_TOO_LONG));

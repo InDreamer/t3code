@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   filterPaBots,
-  formatPaRosterTime,
   groupPaBots,
   paBotPreview,
   paBotStatusLabels,
@@ -10,8 +9,8 @@ import {
   resolveActivePaBot,
 } from "@t3tools/client-runtime/pa/roster";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { PlusIcon, RefreshCwIcon, SearchIcon, Settings2Icon } from "lucide-react";
-import { useState } from "react";
+import { PinIcon, PlusIcon, Settings2Icon } from "lucide-react";
+import { useRef, useState } from "react";
 
 import {
   useConnectedEnvironmentIds,
@@ -21,11 +20,11 @@ import {
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { SidebarContent, SidebarGroup, useSidebar } from "../ui/sidebar";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { BotAvatar, BotAvatarTrio } from "./BotAvatar";
+import { RelativeTimeLabel } from "../sidebar/RelativeTimeLabel";
+import { SidebarHeaderIconButton, SidebarSearchField } from "../sidebar/SidebarThreadHeader";
+import { BotAvatar } from "./BotAvatar";
 import { paCreateBotPermissionAtom } from "./paApi";
 import {
-  loadPaBots,
   rememberLastPaBotId,
   setPaCreateDialogOpen,
   setPaSettingsBotId,
@@ -51,7 +50,6 @@ export function PaBotsSidebarContent() {
     instances,
     bots: rosterBots,
     loading,
-    refreshing,
     error,
     lastBotId,
   } = usePaBotsStore(isMobile ? openMobile : open);
@@ -60,11 +58,12 @@ export function PaBotsSidebarContent() {
     ? rosterBots
     : rosterBots.map((bot) => ({ ...bot, online: false, running: false, awaiting: false }));
   const [query, setQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const m = useMessages();
 
-  const filteredBots = filterPaBots(bots, query);
-  const { pinned: pinnedBots, others: unpinnedBots } = groupPaBots(filteredBots);
+  const { pinned, others } = groupPaBots(filterPaBots(bots, query));
+  const listedBots = [...pinned, ...others];
   const activeBotId = resolveActivePaBot(bots, routeBotId, lastBotId)?.botId ?? null;
 
   const selectBot = (botId: string) => {
@@ -100,57 +99,21 @@ export function PaBotsSidebarContent() {
       fixedHeader={
         <SidebarGroup className="z-[1]">
           <div className="flex items-center gap-1">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg bg-muted/50 px-2.5 py-1.5 text-sm">
-              <SearchIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={gt("Search bots")}
-                aria-label={gt("Search bots")}
-                className="min-w-0 flex-1 bg-transparent text-xs text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground pointer-coarse:text-(length:--font-size-input-touch)"
-              />
-            </div>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt("Refresh bots")}
-                    disabled={refreshing}
-                    onClick={() => void loadPaBots(true)}
-                  />
-                }
-              >
-                <RefreshCwIcon className={cn("size-3.5", refreshing && "animate-spin")} />
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">
-                <T>Refresh bots</T>
-              </TooltipPopup>
-            </Tooltip>
-
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    type="button"
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    disabled={!mayCreate}
-                    aria-label={gt("Create bot")}
-                    onClick={openCreate}
-                  />
-                }
-              >
-                <PlusIcon className="size-3.5" />
-              </TooltipTrigger>
-              <TooltipPopup side="bottom">
-                <T>Create bot</T>
-              </TooltipPopup>
-            </Tooltip>
+            <SidebarSearchField
+              ref={searchInputRef}
+              value={query}
+              onValueChange={setQuery}
+              aria-label={gt("Search bots")}
+              clearLabel={gt("Clear bot search")}
+              onClear={query ? () => setQuery("") : null}
+            />
+            <SidebarHeaderIconButton
+              label={gt("Create bot")}
+              disabled={!mayCreate}
+              onClick={openCreate}
+            >
+              <PlusIcon />
+            </SidebarHeaderIconButton>
           </div>
         </SidebarGroup>
       }
@@ -179,59 +142,10 @@ export function PaBotsSidebarContent() {
             </div>
           ) : null}
 
-          {pinnedBots.length > 0 ? (
-            <div className="grid grid-cols-3 gap-1.5 py-1">
-              {pinnedBots.map((bot) => {
-                const active = activeBotId === bot.botId;
-                return (
-                  <div
-                    key={bot.botId}
-                    className={cn(
-                      "group relative flex min-w-0 flex-col items-center rounded-xl p-1.5 transition-colors",
-                      active
-                        ? "bg-sidebar-row-active text-sidebar-foreground"
-                        : "hover:bg-sidebar-row-hover",
-                    )}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => selectBot(bot.botId)}
-                      className="flex w-full min-w-0 flex-col items-center gap-1.5"
-                    >
-                      <span className="sr-only">{paBotStatusLabels(bot, m).join(", ")}</span>
-                      <BotAvatar
-                        color={bot.avatarColor}
-                        shape={bot.avatarShape}
-                        avatarStyle={bot.avatarStyle}
-                        size="md"
-                        online={bot.online}
-                        running={bot.running}
-                        visible={isMobile ? openMobile : open}
-                        awaiting={bot.awaiting ?? false}
-                        unread={bot.unread}
-                        starred={bot.isDefault}
-                        className="transition-transform group-hover:scale-105"
-                      />
-                      <span className="max-w-full truncate text-xs font-medium">{bot.name}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={gt("Configure {name}", { name: bot.name })}
-                      onClick={() => openSettings(bot.botId)}
-                      className="absolute top-1 right-1 flex size-5 items-center justify-center rounded-full bg-background/85 text-muted-foreground opacity-100 shadow-xs transition-opacity hover:text-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-2.5 sm:pointer-fine:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-                    >
-                      <Settings2Icon className="size-2.5" />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
-
           {loading ? (
-            <div className="space-y-2 pt-1">
+            <div className="space-y-0.5">
               {SKELETON_KEYS.map((key) => (
-                <div key={key} className="flex items-center gap-2.5 rounded-lg bg-muted/40 p-2">
+                <div key={key} className="flex items-center gap-2.5 px-2.5 py-1.5">
                   <div className="size-8 rounded-full bg-muted" />
                   <div className="flex-1 space-y-1.5">
                     <div className="h-3 w-20 rounded bg-muted" />
@@ -240,38 +154,29 @@ export function PaBotsSidebarContent() {
                 </div>
               ))}
             </div>
-          ) : filteredBots.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
-              <BotAvatarTrio size="sm" />
-              <div className="space-y-0.5">
-                <div className="text-xs font-medium text-sidebar-foreground">
-                  <T>No matching bots</T>
-                </div>
-                {mayCreate && (
-                  <p className="text-2xs text-sidebar-muted-foreground">
-                    <T>Select + above to create a bot</T>
-                  </p>
-                )}
-              </div>
+          ) : listedBots.length === 0 ? (
+            <div className="px-2 py-6 text-center text-xs text-muted-foreground/60">
+              {query.trim() ? <T>No matching bots</T> : <T>No bots yet</T>}
             </div>
-          ) : unpinnedBots.length > 0 ? (
-            <div className="space-y-0.5">
-              {unpinnedBots.map((bot) => {
+          ) : (
+            <ul className="space-y-0.5">
+              {listedBots.map((bot) => {
                 const active = activeBotId === bot.botId;
                 return (
-                  <div
+                  <li
                     key={bot.botId}
                     className={cn(
-                      "group flex items-center gap-2 rounded-lg px-2 py-2 transition-colors",
+                      "group/sidebar-row relative rounded-md text-sidebar-foreground",
                       active
-                        ? "bg-sidebar-row-active text-sidebar-foreground"
+                        ? "bg-sidebar-row-active light:ring-1 light:ring-inset light:ring-sidebar-border/70"
                         : "hover:bg-sidebar-row-hover",
                     )}
                   >
                     <button
                       type="button"
+                      aria-current={active ? "page" : undefined}
                       onClick={() => selectBot(bot.botId)}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      className="flex w-full min-w-0 cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <span className="sr-only">{paBotStatusLabels(bot, m).join(", ")}</span>
                       <BotAvatar
@@ -286,22 +191,31 @@ export function PaBotsSidebarContent() {
                         unread={bot.unread}
                         starred={bot.isDefault}
                       />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="truncate text-xs font-medium text-sidebar-foreground">
-                            {bot.name}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex h-6 items-center gap-1.5">
+                          <span className="min-w-0 truncate text-sm font-medium">{bot.name}</span>
+                          {bot.pinned ? (
+                            <PinIcon
+                              aria-hidden
+                              className="size-3 shrink-0 text-muted-foreground/65"
+                            />
+                          ) : null}
+                          <span className="ms-auto shrink-0 text-xs text-secondary-label tabular-nums pointer-coarse:me-7 group-any-hover/sidebar-row:invisible group-has-[:focus-visible]/sidebar-row:invisible">
+                            <RelativeTimeLabel
+                              timestamp={
+                                bot.lastActivityAt === null
+                                  ? null
+                                  : new Date(bot.lastActivityAt).toISOString()
+                              }
+                            />
                           </span>
-                          <span className="shrink-0 text-3xs text-sidebar-muted-foreground tabular-nums">
-                            {formatPaRosterTime(bot.lastActivityAt)}
-                          </span>
-                        </div>
-                        <p className="mt-0.5 truncate text-2xs text-sidebar-muted-foreground">
+                        </span>
+                        <span className="block truncate text-xs text-secondary-label">
                           {paBotPreview(bot)}
-                        </p>
-                      </div>
+                        </span>
+                      </span>
                     </button>
-
-                    <div className="shrink-0 opacity-100 transition-opacity sm:pointer-fine:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+                    <span className="absolute top-1.5 right-1.5 opacity-0 pointer-coarse:opacity-100 group-any-hover/sidebar-row:opacity-100 has-focus-visible:opacity-100">
                       <Button
                         type="button"
                         size="icon-xs"
@@ -309,14 +223,14 @@ export function PaBotsSidebarContent() {
                         aria-label={gt("Configure {name}", { name: bot.name })}
                         onClick={() => openSettings(bot.botId)}
                       >
-                        <Settings2Icon className="size-3" />
+                        <Settings2Icon />
                       </Button>
-                    </div>
-                  </div>
+                    </span>
+                  </li>
                 );
               })}
-            </div>
-          ) : null}
+            </ul>
+          )}
         </div>
       </SidebarGroup>
     </SidebarContent>

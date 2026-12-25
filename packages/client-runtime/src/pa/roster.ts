@@ -1,10 +1,6 @@
-// @effect-diagnostics globalDate:off - Local calendar dates for roster rows, computed outside an Effect runtime.
 import type { PaBotSummary, PaInstanceStatus, PaListBotsResult } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
-
-/** Pinned Bots show as large avatars; more than this would push the list off screen. */
-const PA_MAX_PINNED_SHOWN = 6;
 
 export const PA_ROSTER_REFRESH_MS = 5_000;
 
@@ -68,13 +64,11 @@ export function filterPaBots<Bot extends PaBotSummary>(
   );
 }
 
-/** Splits the roster into the pinned shortcuts and the rest, keeping the engine's order. */
+/** Splits the roster into pinned Bots and the rest, keeping the engine's order. */
 export function groupPaBots<Bot extends PaBotSummary>(
   bots: ReadonlyArray<Bot>,
 ): { readonly pinned: ReadonlyArray<Bot>; readonly others: ReadonlyArray<Bot> } {
-  const pinned = bots.filter((bot) => bot.pinned).slice(0, PA_MAX_PINNED_SHOWN);
-  const shown = new Set(pinned);
-  return { pinned, others: bots.filter((bot) => !shown.has(bot)) };
+  return { pinned: bots.filter((bot) => bot.pinned), others: bots.filter((bot) => !bot.pinned) };
 }
 
 /** The Bot a page without a pick opens: the one asked for, the last one, the default, the first. */
@@ -122,13 +116,4 @@ export function derivePaAgentSlug(agentRef: string, name: string): string {
     .replace(/[^a-z0-9_-]+/g, "-")
     .replace(/^[^a-z0-9]+|-+$/g, "")
     .slice(0, 64);
-}
-
-const pad2 = (value: number) => String(value % 100).padStart(2, "0");
-
-/** How a roster row dates its last activity: a fixed-width local `YY/MM/DD`, empty when unknown. */
-export function formatPaRosterTime(timestamp: number | null): string {
-  if (!timestamp) return "";
-  const date = new Date(timestamp);
-  return `${pad2(date.getFullYear())}/${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}`;
 }

@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off - Fixtures in local calendar time, matching what the roster labels.
 import type { PaBotSummary } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,7 +5,6 @@ import {
   derivePaAgentSlug,
   filterPaBots,
   paBotStatusLabels,
-  formatPaRosterTime,
   groupPaBots,
   resolveActivePaBot,
 } from "./roster.ts";
@@ -36,15 +34,15 @@ const bot = (botId: string, patch: Partial<PaBotSummary> = {}): PaBotSummary => 
 });
 
 describe("PA roster", () => {
-  it("searches previews and caps the pinned shortcuts", () => {
+  it("searches previews and lists every pinned Bot first", () => {
     const bots = [
       bot("hermes:news", { lastMessagePreview: "Daily AI digest" }),
       ...Array.from({ length: 7 }, (_, i) => bot(`hermes:p${i}`, { pinned: true })),
     ];
     expect(filterPaBots(bots, " digest ").map((b) => b.botId)).toEqual(["hermes:news"]);
     const { pinned, others } = groupPaBots(bots);
-    expect(pinned).toHaveLength(6);
-    expect(others.map((b) => b.botId)).toEqual(["hermes:news", "hermes:p6"]);
+    expect(pinned).toHaveLength(7);
+    expect(others.map((b) => b.botId)).toEqual(["hermes:news"]);
   });
 
   it("opens the requested Bot, then the last one, then the default", () => {
@@ -59,13 +57,6 @@ describe("PA roster", () => {
     expect(derivePaAgentSlug("", "  Research Assistant! ")).toBe("research-assistant");
     expect(derivePaAgentSlug("--News_Bot--", "ignored")).toBe("news_bot");
     expect(derivePaAgentSlug("", "!!!")).toBe("");
-  });
-
-  it("dates activity with one short local year/month/day format", () => {
-    expect(formatPaRosterTime(new Date(2026, 10, 27, 1).getTime())).toBe("26/11/27");
-    expect(formatPaRosterTime(new Date(2026, 0, 3, 23, 59).getTime())).toBe("26/01/03");
-    expect(formatPaRosterTime(new Date(2009, 8, 9).getTime())).toBe("09/09/09");
-    expect(formatPaRosterTime(null)).toBe("");
   });
 });
 

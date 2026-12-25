@@ -47,6 +47,7 @@ import { PaBotRouteScreen } from "./features/pa/PaBotRouteScreen";
 import { PaBotSettingsSheet } from "./features/pa/PaBotSettingsSheet";
 import { PaCreateBotSheet } from "./features/pa/PaCreateBotSheet";
 import { PaModelSheet } from "./features/pa/PaModelSheet";
+import { PaQueueSheet } from "./features/pa/PaQueueSheet";
 import { PaSessionsSheet } from "./features/pa/PaSessionsSheet";
 import {
   RenderErrorBoundary,
@@ -671,6 +672,10 @@ const RootStackConfig = createWorkspaceStackNavigator({
     PaModel: createNativeStackScreen({
       screen: PaModelSheet,
       options: THREAD_SETTINGS_ROUTE,
+    }),
+    PaQueue: createNativeStackScreen({
+      screen: PaQueueSheet,
+      options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
     }),
     PaBotSettings: createNativeStackScreen({
       screen: PaBotSettingsSheet,

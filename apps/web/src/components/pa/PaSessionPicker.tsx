@@ -3,7 +3,6 @@ import type { PaSessionSummary } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import {
   ChevronDownIcon,
-  HistoryIcon,
   Loader2Icon,
   MessageSquarePlusIcon,
   PencilIcon,
@@ -17,6 +16,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { WorkspaceBreadcrumbText } from "../WorkspaceBreadcrumb";
 import { makePaRequestKey } from "@t3tools/client-runtime/pa/chat";
 import { paApi, paErrorMessage } from "./paApi";
 
@@ -200,14 +200,17 @@ export function PaSessionPicker({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         render={
-          <Button type="button" size="xs" variant="ghost-muted">
-            <HistoryIcon className="size-3.5" />
-            <span className="hidden max-w-28 truncate sm:inline">{triggerLabel}</span>
-            <ChevronDownIcon className="size-3" />
-          </Button>
+          <button
+            type="button"
+            dir="auto"
+            className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          >
+            <WorkspaceBreadcrumbText>{triggerLabel}</WorkspaceBreadcrumbText>
+            <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          </button>
         }
       />
-      <PopoverPopup align="end" className="w-72">
+      <PopoverPopup align="start" className="w-72">
         <div className="mb-1.5 flex items-center justify-between px-1 py-1">
           <span className="text-xs font-medium text-muted-foreground">
             <T>Switch conversation</T>

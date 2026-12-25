@@ -36,39 +36,29 @@ vi.mock("react-native", () => ({
       {props.children}
     </div>
   ),
-  Pressable: (props: {
-    children: ReactNode;
-    className?: string;
-    accessibilityLabel: string;
-    accessibilityState: { expanded: boolean };
-    onPress: () => void;
-  }) => (
-    <button
-      className={props.className}
-      aria-label={props.accessibilityLabel}
-      aria-expanded={props.accessibilityState.expanded}
-      onClick={props.onPress}
-    >
-      {props.children}
-    </button>
-  ),
 }));
 vi.mock("react-native-reanimated", () => ({
   default: { View: ({ children }: { children: ReactNode }) => <div>{children}</div> },
+  FadeInDown: { duration: () => undefined },
+  FadeOut: { duration: () => undefined },
+  useDerivedValue: () => ({ value: 0 }),
 }));
-vi.mock("react-native-svg", () => ({
-  default: ({ children }: { children: ReactNode }) => <svg>{children}</svg>,
-  Defs: "defs",
-  LinearGradient: "linearGradient",
-  Rect: "rect",
-  Stop: ({ stopColor }: { stopColor: string }) => <stop stopColor={stopColor} />,
-}));
-vi.mock("uniwind", () => ({
-  withUniwind:
-    (Component: (props: { color: string }) => ReactNode) =>
-    ({ colorClassName, ...props }: { colorClassName: string }) => (
-      <Component {...props} color={colorClassName} />
-    ),
+vi.mock("../../state/preferences", () => ({ mobilePreferencesAtom: {} }));
+vi.mock("../threads/ComposerErrorNotice", () => ({ ComposerErrorNotice: () => null }));
+vi.mock("../threads/SendActionButton", () => ({
+  FOLLOW_UP_ACTION_LABEL: {},
+  SendActionButton: (props: {
+    accessibilityLabel: string;
+    disabled: boolean;
+    onSend: (followUp?: "queue") => void;
+  }) => (
+    <>
+      <button disabled={props.disabled} onClick={() => props.onSend()}>
+        {props.accessibilityLabel}
+      </button>
+      <button onClick={() => props.onSend("queue")}>Queue instead</button>
+    </>
+  ),
 }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: {} }));
 vi.mock("../../components/ComposerSurface", () => ({
@@ -115,22 +105,27 @@ vi.mock("../../components/ui/Dialog", () => ({ alert: ui.alert }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
-vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
-vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../components/ComposerAttachmentStrip", () => ({
   ComposerAttachmentStrip: () => <button>Remove attachment</button>,
+}));
+vi.mock("../threads/CompactComposerAttachments", () => ({
+  CompactComposerAttachments: () => null,
 }));
 vi.mock("../threads/ComposerAttachmentButton", () => ({
   ComposerAttachmentButton: () => <button>Attach</button>,
 }));
 vi.mock("../threads/ComposerPopoverAnchor", () => ({ ComposerPopoverAnchor: () => null }));
 vi.mock("../settings/appearance/useScaledTextRole", () => ({ useComposerTextRole: () => ({}) }));
-vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("./PaSlashCommandPopover", () => ({ PaSlashCommandPopover: () => null }));
-vi.mock("./PaRequestCards", () => ({ PaClarifyRequestCard: () => <aside>Clarify</aside> }));
-vi.mock("./usePaAttachments", () => ({ usePaAttachments: () => ({ items: [{}], enabled: true }) }));
+vi.mock("./PaRequestCards", () => ({
+  PaApprovalRequestCard: () => <aside>Approval</aside>,
+  PaClarifyRequestCard: () => <aside>Clarify</aside>,
+}));
+vi.mock("./usePaAttachments", () => ({
+  usePaAttachments: () => ({ items: [], pastingCount: 0, enabled: true, upload: async () => [] }),
+}));
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -145,27 +140,32 @@ function mount() {
   const write = vi.fn();
   const read = vi.fn(() => "");
   const available = vi.fn();
+  const steer = vi.fn(async () => undefined);
+  const send = vi.fn(async () => true);
   const citeRef: Props["citeRef"] = { current: null };
   const liveTurn = createInitialPaLiveTurn("session");
+  let chatState = {};
   const props: Props = {
     environmentId: "env",
     bot: { botId: "bot", name: "Bot" } as Props["bot"],
     capabilities: {
       models: { supported: true },
       commands: { supported: false },
-      execution: {},
+      execution: { queue: true, steer: true },
     } as Props["capabilities"],
     chat: {
       getDraftFor: read,
       setDraftForSession: write,
       isDisposed: () => false,
-      getState: () => ({ activeSessionId: "session" }),
+      failedAttachmentKey: () => null,
+      getState: () => chatState,
+      steer,
+      send,
     } as unknown as Props["chat"],
     citeRef,
     sending: false,
     slashCommands: [],
     respondingIds: new Set(),
-    queueBusyIds: new Set(),
     clarifyAnswers: {},
     view: { sessionId: "session", running: false, draft: "", liveTurn },
     canSelectModel: true,
@@ -176,7 +176,9 @@ function mount() {
     modelId: null,
     reasoningLabel: null,
     bottomInset: 0,
-    requestMaxHeight: 400,
+    requestMaxHeight: { value: 400 } as Props["requestMaxHeight"],
+    questionLift: { value: 0 } as Props["questionLift"],
+    onQuestionCoverageChange: vi.fn(),
     onOpenModel: vi.fn(),
     onFocusChange: vi.fn(),
     onHeightChange: vi.fn(),
@@ -184,12 +186,21 @@ function mount() {
     onGoToCitation: vi.fn(),
     onCiteAvailabilityChange: available,
   };
-  const render = (patch: Partial<typeof liveTurn> = {}) =>
-    act(() =>
-      root.render(
-        <PaComposer {...props} view={{ ...props.view, liveTurn: { ...liveTurn, ...patch } }} />,
-      ),
-    );
+  const render = (patch: Partial<typeof liveTurn> = {}, draft = "") => {
+    const turn = { ...liveTurn, ...patch };
+    const window = { messages: [], olderCursor: null };
+    chatState = {
+      activeSessionId: "session",
+      drafts: { session: draft },
+      sessions: [],
+      sessionCache: {},
+      localBySession: {},
+      messages: { sessionId: "session", window },
+      liveTurnsBySession: { session: turn },
+    };
+    const view = { ...props.view, draft, liveTurn: turn, running: turn.phase === "running" };
+    act(() => root.render(<PaComposer {...props} view={view} />));
+  };
   render();
   return {
     container,
@@ -197,6 +208,8 @@ function mount() {
     write,
     available,
     citeRef,
+    steer,
+    send,
     render,
     [Symbol.dispose]() {
       act(() => root.unmount());
@@ -243,46 +256,31 @@ it("drops a dictation start still waiting for native editor input when Clarify a
   expect(ui.start).not.toHaveBeenCalled();
 });
 
-it("gives context usage its own strip above the attachment and composer controls", () => {
+it("steers a running turn by default, queues on request, and leaves the button to Stop", async () => {
   using screen = mount();
-  const toggle = () =>
-    screen.container.querySelector<HTMLButtonElement>('button[aria-label^="Context usage"]');
-  expect(toggle()).toBeNull();
-  screen.render({ usage: { contextUsed: 1, contextMax: 4, contextPercent: 25 } });
-  const strip = toggle()!;
-  const surface = strip.nextElementSibling!;
-  expect(surface.getAttribute("aria-label")).toBe("Composer surface");
-  expect(strip.classList.contains("absolute")).toBe(false);
-  expect([...surface.querySelectorAll("button")].map((b) => b.textContent)).toEqual(
-    expect.arrayContaining([
-      "Remove attachment",
-      "Attach",
-      "Send",
-      "Model and reasoning settings, Model",
-    ]),
-  );
-  act(() => strip.click());
-  expect(toggle()?.getAttribute("aria-expanded")).toBe("true");
-});
+  const button = (label: string) =>
+    [...screen.container.querySelectorAll("button")].find((item) => item.textContent === label);
+  const phase = "running";
+  screen.render({ phase });
+  expect(button("Stop agent")).toBeDefined();
+  expect(button("Steer")).toBeUndefined();
 
-it("lights the composer's own outline to the used share, rounded like the one-row pill", () => {
-  using screen = mount();
-  const edge = () => {
-    const surface = screen.container.querySelector('[aria-label="Composer surface"]')!;
-    const rect = surface.querySelector('[data-testid="pa-context-edge"] rect');
-    return (
-      rect && {
-        radius: rect.getAttribute("rx"),
-        end: surface.querySelector("linearGradient")?.getAttribute("x2"),
-        color: surface.querySelector("stop")?.getAttribute("stop-color"),
-      }
-    );
-  };
-  expect(edge()).toBeNull();
-  screen.render({ usage: { contextUsed: 1, contextMax: 4, contextPercent: 25 } });
-  expect(edge()).toEqual({ radius: "24", end: "0.25", color: "accent-primary" });
-  screen.render({ usage: { contextUsed: 9, contextMax: 10, contextPercent: 90 } });
-  expect(edge()).toEqual({ radius: "24", end: "0.9", color: "accent-warning" });
+  screen.render({ phase }, "Use the new API");
+  expect(button("Stop agent")).toBeUndefined();
+  await act(async () => button("Steer")!.click());
+  expect(screen.steer).toHaveBeenCalledWith("Use the new API");
+  await act(async () => button("Queue instead")!.click());
+  expect(screen.send).toHaveBeenCalledWith(
+    "Use the new API",
+    expect.objectContaining({ queued: true }),
+  );
+
+  // The turn waits on an answer, so a draft cannot go anywhere yet.
+  screen.render(
+    { phase, openRequests: [{ requestId: "a", title: "Run", kind: "approval", detail: "" }] },
+    "Use the new API",
+  );
+  expect(button("Stop agent")).toBeDefined();
 });
 
 it("refuses to insert a quote that would put the expanded PA draft over its limit", () => {

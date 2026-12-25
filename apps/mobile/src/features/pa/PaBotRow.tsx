@@ -5,6 +5,7 @@ import { useGT, useMessages } from "gt-react-native";
 import { memo, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
@@ -29,7 +30,6 @@ export type PaBotRowAction = "settings" | "pin" | "unpin" | "markRead";
 export const PaBotRow = memo(function PaBotRow(props: {
   readonly bot: PaRosterBot;
   readonly preview: string;
-  readonly time: string;
   readonly selected: boolean;
   readonly sidebar: boolean;
   readonly visible: boolean;
@@ -55,6 +55,7 @@ export const PaBotRow = memo(function PaBotRow(props: {
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
   const messages = useMessages();
+  const lastActivityAt = bot.lastActivityAt ? new Date(bot.lastActivityAt).toISOString() : null;
   const actions = [
     { id: "settings", title: gt("Bot settings"), image: "gearshape" },
     ...(canEdit
@@ -94,7 +95,7 @@ export const PaBotRow = memo(function PaBotRow(props: {
           style={props.sidebar ? THREAD_LIST_V2_SIDEBAR_ROW_STYLE : undefined}
           className={cn(
             "flex-row items-center gap-3 overflow-hidden",
-            !props.sidebar && "px-4 active:bg-row-hover",
+            !props.sidebar && "px-5 active:bg-row-hover",
             props.sidebar && "bg-drawer",
             props.sidebar && !props.selected && "active:bg-thread-hover",
             props.selected && "bg-thread-selected",
@@ -125,16 +126,16 @@ export const PaBotRow = memo(function PaBotRow(props: {
               >
                 {bot.name}
               </Text>
-              {props.time ? (
-                <Text className={cn("shrink-0 text-2xs tabular-nums", muted)} numberOfLines={1}>
-                  {props.time}
+              {lastActivityAt ? (
+                <Text className={cn("shrink-0 text-xs tabular-nums", muted)} numberOfLines={1}>
+                  <RelativeTime timestamp={lastActivityAt} />
                 </Text>
               ) : null}
             </View>
             <Text className={cn("text-sm", muted)} numberOfLines={1}>
               {props.preview}
             </Text>
-            <Text className={cn("text-2xs", muted)} numberOfLines={1}>
+            <Text className={cn("text-xs", muted)} numberOfLines={1}>
               {bot.environmentLabel
                 ? `${bot.engineLabel} · ${bot.environmentLabel}`
                 : bot.engineLabel}

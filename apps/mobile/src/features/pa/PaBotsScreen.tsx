@@ -1,7 +1,6 @@
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   filterPaBots,
-  formatPaRosterTime,
   groupPaBots,
   paBotPreview,
   paOfflineInstances,
@@ -23,6 +22,7 @@ import { useContentTopInset } from "../../components/ui/useBarInset";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppActive } from "../../lib/appState";
+import { cn } from "../../lib/cn";
 import { useWorkspacePaneState } from "../layout/adaptive-workspace-context";
 import {
   NativePrimaryColumnContext,
@@ -32,6 +32,7 @@ import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
+import { ThreadListV2Section } from "../threads/ThreadListV2Section";
 import { paClient, paErrorMessage } from "./paApi";
 import { paBotKey } from "./paBotParams";
 import { PaRowVisibility } from "./paRowVisibility";
@@ -223,6 +224,7 @@ export function PaBotsScreen(
     void refreshPaRoster(bot.environmentId);
   };
 
+  const gutter = sidebar ? "px-3" : "px-5";
   const content = (
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
@@ -266,16 +268,7 @@ export function PaBotsScreen(
           switch (item.kind) {
             case "header":
               return (
-                <Text
-                  accessibilityRole="header"
-                  className={
-                    sidebar
-                      ? "px-3 pb-1 pt-4 text-xs font-t3-medium uppercase text-drawer-foreground-muted"
-                      : "px-4 pb-1 pt-4 text-xs font-t3-medium uppercase text-foreground-muted"
-                  }
-                >
-                  {item.title}
-                </Text>
+                <ThreadListV2Section label={item.title} pane={sidebar ? "sidebar" : "screen"} />
               );
             case "notice":
               return (
@@ -284,8 +277,8 @@ export function PaBotsScreen(
                     selectable
                     className={
                       item.tone === "danger"
-                        ? "px-4 py-1.5 text-sm text-danger"
-                        : "px-4 py-1.5 text-sm text-warning-foreground"
+                        ? cn(gutter, "py-1.5 text-sm text-danger")
+                        : cn(gutter, "py-1.5 text-sm text-warning-foreground")
                     }
                   >
                     {item.text}
@@ -305,7 +298,6 @@ export function PaBotsScreen(
                 <PaBotRow
                   bot={item.bot}
                   preview={paBotPreview(item.bot)}
-                  time={formatPaRosterTime(item.bot.lastActivityAt)}
                   selected={selectedKey === item.bot.key}
                   sidebar={sidebar}
                   visible={visible}

@@ -2,13 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { selectPaQuickCommands } from "@t3tools/client-runtime/pa/chat";
 import { resolvePaModelSelection } from "@t3tools/client-runtime/pa/models";
-import {
-  summarizePaLiveActivity,
-  formatPaSessionSource,
-} from "@t3tools/client-runtime/pa/presentation";
+import { formatPaSessionSource } from "@t3tools/client-runtime/pa/presentation";
 import { paCitationThreadId, parsePaCitationThreadId } from "@t3tools/shared/paCitations";
 import {
   AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   EnvironmentId,
   MessageId,
   ThreadId,
@@ -23,8 +21,19 @@ import {
   View,
   type ScrollViewInstance,
 } from "react-native";
-import { useKeyboardState, KeyboardStickyView } from "react-native-keyboard-controller";
-import { useSharedValue } from "react-native-reanimated";
+import {
+  KeyboardController,
+  KeyboardStickyView,
+  useKeyboardState,
+  useReanimatedKeyboardAnimation,
+} from "react-native-keyboard-controller";
+import {
+  Easing,
+  ReduceMotion,
+  useDerivedValue,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -47,9 +56,15 @@ import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context
 import { useAppActive } from "../../lib/appState";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { ComposerPopoverHost } from "../threads/ComposerPopoverHost";
+import {
+  FLOATING_WORKING_CONTROL_COVERAGE,
+  FloatingWorkingControl,
+} from "../threads/floating-working-control";
+import { LoadEarlierControl } from "../threads/LoadEarlierControl";
 import { derivePendingUserInputMaxHeight } from "../threads/pendingUserInputLayout";
 import {
   finishThreadMessageJump,
@@ -68,6 +83,7 @@ import { paBotChatView } from "./paBotChat";
 import type { PaBotParams } from "./paBotParams";
 import { PaComposer } from "./PaComposer";
 import { refreshPaRoster, usePaBot } from "./paRosterStore";
+import { PaSecretRequestCard, PaSecretRequestDenied } from "./PaRequestCards";
 import {
   PaAssistantMessageRow,
   PaCompactionRow,
@@ -81,6 +97,7 @@ import { usePaBotChat } from "./usePaBotChat";
 import { paModelCatalogs, usePaModelCatalog } from "./usePaModelCatalog";
 
 const NEAR_BOTTOM_PX = 96;
+const FEED_END_GAP = 12;
 /** How many older pages a citation jump reads before giving up on its message. */
 const CITATION_JUMP_MAX_PAGES = 20;
 const CITATION_HIGHLIGHT_MS = 2000;
@@ -116,6 +133,8 @@ function PaBotRoute({
   const readDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationReadScope);
   const canMarkRead = useAtomValue(paUpdateMetaPermissionAtom(environmentId));
   const canSelectModel = useAtomValue(paSelectModelPermissionAtom(environmentId));
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const { themeAppearance } = useAppearancePreferences();
   const connected = useAtomValue(connectedEnvironmentIdsAtom, (ids) => ids.includes(environmentId));
   const focused = useIsFocused();
   const foreground = useAppActive();
@@ -162,12 +181,28 @@ function PaBotRoute({
     jumpKey ? pendingThreadMessageJump(jumpKey) : null,
   );
   const { height: windowHeight } = useWindowDimensions();
-  const requestMaxHeight = derivePendingUserInputMaxHeight({
-    windowHeight,
-    keyboardHeight,
-    navigationHeaderHeight: barOverlap,
-    composerOverlapHeight: composerBottomInset + controlInsets.bottom,
-  });
+  const [questionCoverage, setQuestionCoverage] = useState(0);
+  const questionLift = useSharedValue(0);
+  // The floating controls rise over an open question or the command popover.
+  const popoverLift = useDerivedValue(() =>
+    withTiming(slashPopoverHeight.value > 0 ? slashPopoverHeight.value + 8 : 0, {
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+      reduceMotion: ReduceMotion.System,
+    }),
+  );
+  const controlLift = useDerivedValue(() => Math.max(questionLift.value, popoverLift.value));
+  const keyboardSticky = deviceType !== "duo-unfolded" || composerFocused;
+  // Read on the UI thread in the frame the sticky view moves, so a card never crosses the header.
+  const { height: keyboardTranslation } = useReanimatedKeyboardAnimation();
+  const requestMaxHeight = useDerivedValue(() =>
+    derivePendingUserInputMaxHeight({
+      windowHeight,
+      keyboardHeight: keyboardSticky ? -keyboardTranslation.value : 0,
+      navigationHeaderHeight: barOverlap,
+      composerOverlapHeight: composerBottomInset + controlInsets.bottom,
+    }),
+  );
   const followEnd = (animated: boolean) => {
     following.current = true;
     beforePrepend.current = undefined;
@@ -294,13 +329,9 @@ function PaBotRoute({
     : null;
   const subtitle = !bot
     ? null
-    : view.liveTurn.openRequests.length
-      ? gt("Waiting for input")
-      : view.running
-        ? view.liveTurn.statusText || gt("Working…")
-        : !bot.online || !connected
-          ? gt("{engine} · Offline", { engine: bot.engineLabel })
-          : (sessionLabel ?? bot.engineLabel);
+    : !bot.online || !connected
+      ? gt("Offline", { $context: "adjective, the bot engine is not connected" })
+      : sessionLabel;
   const showsModel = canSelectModel && capabilities?.models.supported === true;
   const catalogKey = showsModel
     ? {
@@ -361,6 +392,8 @@ function PaBotRoute({
   const loadingChat =
     !view.readDenied &&
     ((view.sessionId === null && state.loadingSessions) || view.loadingMessages);
+  const queuedCount = view.liveTurn.queuedItems.length;
+  const secretRequests = view.liveTurn.openRequests.filter((item) => item.kind === "secret");
   const empty =
     !view.readDenied && !loadingChat && view.timelineItems.length === 0 && !view.hasLiveTurn;
 
@@ -388,6 +421,7 @@ function PaBotRoute({
               ]
             : []
         }
+        hideBottomBorder
       />
       <ScreenContent>
         {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
@@ -428,13 +462,14 @@ function PaBotRoute({
               width: "100%",
               maxWidth: contentMaxWidth,
               alignSelf: "center",
-              paddingHorizontal: 16,
+              paddingHorizontal: layout.usesSplitView ? 20 : 16,
               paddingTop: barOverlap + 8,
               paddingBottom: showComposer
                 ? composerHeight +
+                  questionCoverage +
                   Math.max(0, keyboardHeight - composerBottomInset) +
                   controlInsets.bottom +
-                  16
+                  (queuedCount > 0 ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
                 : 24,
             }}
           >
@@ -468,23 +503,13 @@ function PaBotRoute({
               {bot && view.readDenied ? (
                 <EmptyState title={gt("Could not load messages")} variant="plain" />
               ) : null}
-              {bot && view.transcript.olderCursor !== null && !view.loadingMessages ? (
-                <View className="items-center gap-1 pb-3">
-                  <Button
-                    size="compact"
-                    tone="text"
-                    label={
-                      view.older?.loading
-                        ? gt("Loading earlier messages…")
-                        : gt("Load earlier messages")
-                    }
-                    disabled={view.older?.loading === true}
-                    onPress={loadOlder}
-                  />
-                  {view.older?.error ? (
-                    <Text className="text-xs text-foreground-muted">{view.older.error}</Text>
-                  ) : null}
-                </View>
+              {bot && !view.loadingMessages ? (
+                <LoadEarlierControl
+                  hasMoreHistory={view.transcript.olderCursor !== null}
+                  loading={view.older?.loading === true}
+                  error={view.older?.error ?? null}
+                  onLoadEarlier={loadOlder}
+                />
               ) : null}
               {bot && loadingChat ? (
                 <View className="flex-row items-center justify-center gap-2 py-12">
@@ -599,11 +624,25 @@ function PaBotRoute({
             {view.hasLiveTurn && !view.readDenied ? (
               <PaLiveTurnView liveTurn={view.liveTurn} />
             ) : null}
+            {bot && !view.readDenied
+              ? secretRequests.map((request) =>
+                  canOperate && canManageProviders ? (
+                    <PaSecretRequestCard
+                      key={request.requestId}
+                      request={request}
+                      responding={state.respondingIds.has(request.requestId)}
+                      onAnswer={(answer) => chat.respondSecret(request, answer)}
+                    />
+                  ) : (
+                    <PaSecretRequestDenied key={request.requestId} />
+                  ),
+                )
+              : null}
           </NativeScrollView>
         </PaMessageTimeContext>
         {bot && showComposer ? (
           <KeyboardStickyView
-            enabled={deviceType !== "duo-unfolded" || composerFocused}
+            enabled={keyboardSticky}
             pointerEvents="box-none"
             style={{ position: "absolute", bottom: 0, left: 0, right: 0, top: 0 }}
             offset={{ closed: 0, opened: composerBottomInset }}
@@ -616,58 +655,67 @@ function PaBotRoute({
                   bottom: controlInsets.bottom,
                   left: controlInsets.left,
                   right: controlInsets.right,
+                  paddingTop: FLOATING_WORKING_CONTROL_COVERAGE,
                 }}
               >
-                {!nearBottom && (
-                  <View className="items-center">
-                    <Button
-                      size="compact"
-                      tone="secondary"
-                      icon="arrow.down"
-                      label={
-                        summarizePaLiveActivity(view.liveTurn, messages) ?? gt("Scroll to bottom")
-                      }
-                      onPress={() => followEnd(true)}
-                    />
-                  </View>
-                )}
-                <PaComposer
-                  environmentId={params.environmentId}
-                  bot={bot}
-                  capabilities={capabilities}
-                  chat={chat}
-                  sending={state.sending}
-                  slashCommands={state.slashCommands}
-                  respondingIds={state.respondingIds}
-                  clarifyAnswers={state.clarifyAnswers}
-                  queueBusyIds={state.queueBusyIds}
-                  view={{
-                    sessionId: view.sessionId,
-                    liveTurn: view.liveTurn,
-                    running: view.running,
-                    draft: view.draft,
-                  }}
-                  canSelectModel={canSelectModel}
-                  onSend={() => followEnd(false)}
-                  canOperate={canOperate}
-                  modelLabel={modelSelection.displayLabel}
-                  modelProvider={modelSelection.provider}
-                  modelId={modelSelection.model}
-                  reasoningLabel={modelSelection.reasoningLabel}
-                  bottomInset={composerBottomInset}
-                  requestMaxHeight={requestMaxHeight}
-                  contentMaxWidth={contentMaxWidth}
-                  onOpenModel={() => navigation.navigate("PaModel", sheetParams)}
-                  onHeightChange={setComposerHeight}
-                  hidden={!visible}
-                  citeRef={citeRef}
-                  onCiteAvailabilityChange={setComposerCanCite}
-                  onGoToCitation={(citation) => void openCitation(citation)}
-                  onFocusChange={(focused) => {
-                    setComposerFocused(focused);
-                    if (focused && following.current) scrollToEnd(true);
-                  }}
-                />
+                {/* Android clips accessibility bounds to the parent, so the floating control's
+                  space stays inside this host, or TalkBack cannot reach the pill. */}
+                <View className="w-full">
+                  <FloatingWorkingControl
+                    colorScheme={themeAppearance}
+                    status={null}
+                    devicePreview={null}
+                    browserPreview={null}
+                    showScrollToEnd={!nearBottom}
+                    onScrollToEnd={() => followEnd(true)}
+                    agents={null}
+                    onOpenAgents={() => undefined}
+                    lift={controlLift}
+                    queuedCount={queuedCount}
+                    onOpenQueue={() => {
+                      void KeyboardController.dismiss();
+                      navigation.navigate("PaQueue", sheetParams);
+                    }}
+                  />
+                  <PaComposer
+                    environmentId={params.environmentId}
+                    bot={bot}
+                    capabilities={capabilities}
+                    chat={chat}
+                    sending={state.sending}
+                    slashCommands={state.slashCommands}
+                    respondingIds={state.respondingIds}
+                    clarifyAnswers={state.clarifyAnswers}
+                    view={{
+                      sessionId: view.sessionId,
+                      liveTurn: view.liveTurn,
+                      running: view.running,
+                      draft: view.draft,
+                    }}
+                    canSelectModel={canSelectModel}
+                    onSend={() => followEnd(false)}
+                    canOperate={canOperate}
+                    modelLabel={modelSelection.displayLabel}
+                    modelProvider={modelSelection.provider}
+                    modelId={modelSelection.model}
+                    reasoningLabel={modelSelection.reasoningLabel}
+                    bottomInset={composerBottomInset}
+                    requestMaxHeight={requestMaxHeight}
+                    questionLift={questionLift}
+                    onQuestionCoverageChange={setQuestionCoverage}
+                    contentMaxWidth={contentMaxWidth}
+                    onOpenModel={() => navigation.navigate("PaModel", sheetParams)}
+                    onHeightChange={setComposerHeight}
+                    hidden={!visible}
+                    citeRef={citeRef}
+                    onCiteAvailabilityChange={setComposerCanCite}
+                    onGoToCitation={(citation) => void openCitation(citation)}
+                    onFocusChange={(focused) => {
+                      setComposerFocused(focused);
+                      if (focused && following.current) scrollToEnd(true);
+                    }}
+                  />
+                </View>
               </View>
             </ComposerPopoverHost>
           </KeyboardStickyView>

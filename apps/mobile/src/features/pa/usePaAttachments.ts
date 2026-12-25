@@ -10,6 +10,7 @@ import { useGT } from "gt-react-native";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import {
+  convertPastedImagesToAttachments,
   isComposerImageAttachment,
   isFileBackedComposerAttachment,
   pickComposerFiles,
@@ -62,6 +63,7 @@ export function usePaAttachments(environmentIdValue: string, caps: PaCapabilitie
   };
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [pastingCount, setPastingCount] = useState(0);
 
   const add = (picked: ReadonlyArray<DraftComposerAttachment>) => {
     const allowed: DraftComposerAttachment[] = [];
@@ -124,6 +126,8 @@ export function usePaAttachments(environmentIdValue: string, caps: PaCapabilitie
     items,
     imageCount: items.filter(isComposerImageAttachment).length,
     uploading,
+    /** Pasted images still being read; a send waits for them. */
+    pastingCount,
     error,
     dismissError: () => setError(null),
     async pick(kind: "media" | "files") {
@@ -142,6 +146,20 @@ export function usePaAttachments(environmentIdValue: string, caps: PaCapabilitie
             });
       if (active.current && result.error) setError(result.error);
       add("files" in result ? result.files : result.attachments);
+    },
+    async paste(uris: ReadonlyArray<string>) {
+      if (!enabled || !active.current) return;
+      setError(null);
+      setPastingCount((count) => count + uris.length);
+      const result = await convertPastedImagesToAttachments({
+        uris,
+        existingCount: staged.current.length,
+      }).catch(() => ({ attachments: [], error: gt("Could not paste image") }));
+      if (active.current) {
+        setPastingCount((count) => count - uris.length);
+        if (result.error) setError(result.error);
+      }
+      add(result.attachments);
     },
     remove(id: string) {
       if (!active.current || uploadingRef.current) return;

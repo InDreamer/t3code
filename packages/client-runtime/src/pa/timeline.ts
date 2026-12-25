@@ -4,7 +4,6 @@ import type {
   PaPendingRequest,
   PaQueuedItem,
   PaStreamEvent,
-  PaTodoItem,
   PaTodoState,
   PaToolCategory,
 } from "@t3tools/contracts";
@@ -155,26 +154,6 @@ export function startPaLiveTurnLocally(state: PaLiveTurnState, nowMs: number): P
     startedAt: nowMs,
     openRequests: state.openRequests,
     settleToken: state.settleToken,
-  };
-}
-
-export interface PaTodoProgress {
-  readonly completed: number;
-  /** Cancelled items are not work left, so they count toward neither side. */
-  readonly total: number;
-  readonly active: PaTodoItem | null;
-}
-
-export function summarizePaTodos(todos: PaTodoState | null): PaTodoProgress | null {
-  if (!todos || todos.items.length === 0) return null;
-  const counted = todos.items.filter((item) => item.status !== "cancelled");
-  return {
-    completed: counted.filter((item) => item.status === "completed").length,
-    total: counted.length,
-    active:
-      todos.items.find((item) => item.status === "in_progress") ??
-      todos.items.find((item) => item.status === "pending") ??
-      null,
   };
 }
 

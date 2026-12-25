@@ -13,7 +13,8 @@ import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import type { DraftComposerFileAttachment } from "../../lib/composerImages";
 import { usePaAttachments } from "./usePaAttachments";
 
-const { pick, upload, discard } = vi.hoisted(() => ({
+const { pick, paste, upload, discard } = vi.hoisted(() => ({
+  paste: vi.fn<() => Promise<{ attachments: object[]; error: null }>>(),
   pick: vi.fn<() => Promise<{ files: DraftComposerFileAttachment[]; error: null }>>(),
   upload:
     vi.fn<
@@ -37,6 +38,7 @@ vi.mock("../../state/composer-attachment-uploads", () => ({
 }));
 vi.mock("../../lib/composerImages", () => ({
   pickComposerFiles: pick,
+  convertPastedImagesToAttachments: paste,
   isComposerImageAttachment: () => false,
   isFileBackedComposerAttachment: () => true,
   removePersistedComposerAttachmentFile: discard,
@@ -129,4 +131,41 @@ it("retains successful uploads across partial failures and discards files when t
   } finally {
     act(() => root.unmount());
   }
+});
+
+it("holds a send for images still being pasted and drops them when the session closes first", async () => {
+  discard.mockClear();
+  let staged!: ReturnType<typeof usePaAttachments>;
+  function Composer() {
+    const attachments = usePaAttachments("one", caps);
+    useLayoutEffect(() => {
+      staged = attachments;
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  act(() => root.render(<Composer />));
+  const reading = Promise.withResolvers<{ attachments: object[]; error: null }>();
+  paste.mockReturnValueOnce(reading.promise);
+  let pasted!: Promise<void>;
+  await act(async () => {
+    pasted = staged.paste(["file:///shot"]);
+  });
+  expect(staged.pastingCount).toBe(1);
+  await act(async () => {
+    reading.resolve({ attachments: [file("shot")], error: null });
+    await pasted;
+  });
+  expect(staged.pastingCount).toBe(0);
+  expect(staged.items.map((item) => item.id)).toEqual(["shot"]);
+
+  const late = Promise.withResolvers<{ attachments: object[]; error: null }>();
+  paste.mockReturnValueOnce(late.promise);
+  await act(async () => {
+    pasted = staged.paste(["file:///late"]);
+  });
+  act(() => root.unmount());
+  late.resolve({ attachments: [file("late")], error: null });
+  await pasted;
+  expect(discard).toHaveBeenCalledWith("file:///late");
 });

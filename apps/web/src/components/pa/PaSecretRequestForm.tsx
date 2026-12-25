@@ -1,37 +1,30 @@
 import type { PaPendingRequest } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { KeyRoundIcon, ShieldCheckIcon } from "lucide-react";
+import { ShieldCheckIcon } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 
 import { paRequestDetail } from "@t3tools/client-runtime/pa/requests";
 
-import { cn } from "~/lib/utils";
+import { ApprovalText } from "../chat/ApprovalText";
 import { SecretRequestField } from "../chat/SecretRequestField";
 import { Button } from "../ui/button";
-import {
-  PA_REQUEST_BODY,
-  PA_REQUEST_CARD,
-  PA_REQUEST_FOOTER,
-  PaRequestCommand,
-} from "./PaRequestPanel";
 
 export type PaSecretAnswer =
   | { readonly type: "submit"; readonly values: Readonly<Record<string, string>> }
   | { readonly type: "skip" };
 
 /**
- * A credential prompt (sudo, an API key, a vault unlock, code or login). The typed values live
+ * A credential prompt (sudo, an API key, a vault unlock, code or login), drawn like Code's secret
+ * request card. The typed values live
  * only in this form: they are cleared before the answer is sent and come back only if it fails.
  */
 export function PaSecretRequestForm({
   req,
   responding,
-  className,
   onAnswer,
 }: {
   readonly req: PaPendingRequest;
   readonly responding: boolean;
-  readonly className?: string;
   /** Resolves `true` once the engine took the answer. */
   readonly onAnswer: (answer: PaSecretAnswer) => Promise<boolean>;
 }) {
@@ -80,71 +73,73 @@ export function PaSecretRequestForm({
 
   const detail = paRequestDetail(req);
 
+  const title = req.title || gt("The bot needs a credential");
+  const inputs = fields.map((field, index) => (
+    <SecretRequestField
+      maxLength={16000}
+      key={field.id}
+      id={inputId(index)}
+      input={{
+        key: field.id,
+        label: field.label,
+        placeholder: field.placeholder ?? "",
+        secret: field.secret !== false,
+      }}
+      // A single input is labelled by the card title.
+      label={single ? undefined : field.label}
+      value={values[field.id] ?? ""}
+      disabled={busy}
+      invalid={false}
+      describedBy={noticeId}
+      onChange={(value) => setValues((current) => ({ ...current, [field.id]: value }))}
+    />
+  ));
+  const submitButton = (
+    <Button type="submit" disabled={busy || !canSubmit}>
+      <T context="verb, submits answers">Submit</T>
+    </Button>
+  );
+
   return (
     <form
-      className={cn(PA_REQUEST_CARD, className)}
+      className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
       data-pa-request="secret"
       onSubmit={onSubmit}
       autoComplete="off"
     >
-      <div className="flex shrink-0 items-center gap-2 px-3.5 pt-3 pb-2 text-sm font-medium text-foreground">
-        <KeyRoundIcon className="size-4 shrink-0 text-warning" />
+      <div className="flex min-w-0 flex-col gap-1">
         {single ? (
-          <label htmlFor={inputId(0)} className="min-w-0 break-words">
-            {req.title || gt("The bot needs a credential")}
+          <label htmlFor={inputId(0)} className="text-sm font-medium text-foreground">
+            {title}
           </label>
         ) : (
-          <span className="min-w-0 break-words">
-            {req.title || gt("The bot needs a credential")}
-          </span>
+          <p className="text-sm font-medium text-foreground">{title}</p>
         )}
-      </div>
-
-      <div className={PA_REQUEST_BODY}>
         {detail ? (
-          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+          <p className="text-sm whitespace-pre-wrap wrap-anywhere text-muted-foreground">
             {detail}
           </p>
         ) : null}
-
-        {req.command ? <PaRequestCommand command={req.command} /> : null}
-
-        <div className="flex min-w-0 flex-col gap-2">
-          {fields.map((field, index) => (
-            <SecretRequestField
-              maxLength={16000}
-              key={field.id}
-              id={inputId(index)}
-              input={{
-                key: field.id,
-                label: field.label,
-                placeholder: field.placeholder ?? "",
-                secret: field.secret !== false,
-              }}
-              // A single input is labelled by the card title.
-              label={single ? undefined : field.label}
-              value={values[field.id] ?? ""}
-              disabled={busy}
-              invalid={false}
-              describedBy={noticeId}
-              onChange={(value) => setValues((current) => ({ ...current, [field.id]: value }))}
-            />
-          ))}
-        </div>
+        {req.command ? <ApprovalText text={req.command} /> : null}
       </div>
-
-      <div className={cn(PA_REQUEST_FOOTER, "justify-between")}>
+      {single ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="min-w-0 flex-1">{inputs}</div>
+          {submitButton}
+        </div>
+      ) : (
+        <div className="flex min-w-0 flex-col gap-2.5">{inputs}</div>
+      )}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <p
           id={noticeId}
           className="flex min-w-0 grow basis-52 items-center gap-1.5 text-xs text-muted-foreground"
         >
           <ShieldCheckIcon className="size-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 break-words">
-            {req.sideEffectNotice ??
-              gt("Only this bot receives your answer. It stays out of the conversation.")}
-          </span>
+          {req.sideEffectNotice ??
+            gt("Only this bot receives your answer. It stays out of the conversation.")}
         </p>
-        <div className="ms-auto flex shrink-0 items-center gap-1.5">
+        <div className="ms-auto flex shrink-0 items-center gap-2">
           <Button
             type="button"
             size="xs"
@@ -152,11 +147,9 @@ export function PaSecretRequestForm({
             disabled={busy}
             onClick={() => void send({ type: "skip" })}
           >
-            <T>Skip</T>
+            <T>Decline</T>
           </Button>
-          <Button type="submit" size="xs" disabled={busy || !canSubmit}>
-            <T>Submit</T>
-          </Button>
+          {single ? null : submitButton}
         </div>
       </div>
     </form>

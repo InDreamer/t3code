@@ -3,7 +3,6 @@ import {
   describePaToolAction,
   findPaLiveFinalTextIndex,
   formatPaDurationMs,
-  formatPaElapsedSeconds,
   formatPaToolInspectorContent,
   summarizePaWorkGroup,
   type PaLiveTurnState,
@@ -11,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/pa/timeline";
 import { liveThoughtLine } from "@t3tools/client-runtime/work-log/presentation";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   type AssistantCitation,
@@ -23,7 +23,7 @@ import {
 } from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { T, useGT, useMessages } from "gt-react-native";
-import { createContext, use, memo, useEffect, useState } from "react";
+import { createContext, use, memo, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AssistantCitationSheet } from "../../components/AssistantCitationSheet";
@@ -35,14 +35,20 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
+import { CollapsibleUserMessageBody } from "../threads/CollapsibleUserMessageBody";
+import { CopyTextButton } from "../threads/CopyTextButton";
 import { formatMessageTimestamp } from "../threads/messageTimestamp";
+import { useVisibleSecondClock } from "../threads/use-visible-second-clock";
+import {
+  hasWideMessageBlock,
+  useThreadMarkdownStyles,
+  useUserBubbleColor,
+} from "../threads/threadMarkdownStyles";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { cn } from "../../lib/cn";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
 import { useAssetUrl } from "../../state/assets";
-import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 
 const TOOL_ICONS: Record<PaToolCategory | "reasoning", AppSymbolName> = {
   reasoning: "brain",
@@ -62,7 +68,6 @@ const TOOL_ICONS: Record<PaToolCategory | "reasoning", AppSymbolName> = {
   message: "bubble.left",
   other: "wrench.and.screwdriver",
 };
-const COLLAPSE_USER_MESSAGE_CHARS = 600;
 const THOUGHT_PREVIEW_CHARS = 400;
 
 export const PaMessageTimeContext = createContext(formatMessageTimestamp);
@@ -71,7 +76,7 @@ function PaTime(props: { readonly timestamp: number | null | undefined }) {
   const format = use(PaMessageTimeContext);
   if (!props.timestamp) return null;
   return (
-    <Text className="text-2xs tabular-nums text-foreground-tertiary">
+    <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
       {format(new Date(props.timestamp).toISOString())}
     </Text>
   );
@@ -80,33 +85,27 @@ function PaTime(props: { readonly timestamp: number | null | undefined }) {
 function CopyButton(props: { readonly text: string; readonly label?: string }) {
   const gt = useGT();
   return (
-    <Pressable
-      accessibilityRole="button"
+    <CopyTextButton
       accessibilityLabel={props.label ?? gt("Copy message")}
-      hitSlop={8}
-      onPress={() => copyTextWithHaptic(props.text)}
-      className="active:opacity-60"
-    >
-      <SymbolView name="doc.on.doc" size={13} tintColorClassName="accent-icon-subtle" />
-    </Pressable>
+      text={props.text}
+      tintColorClassName="accent-icon-subtle"
+      buttonSize={28}
+      iconSize={13}
+    />
   );
 }
 
 function PaMarkdown(props: {
   readonly text: string;
-  readonly muted?: boolean;
+  readonly inUserBubble?: boolean;
   readonly onCiteText?: ((text: string) => void) | undefined;
 }) {
-  const styles = useMarkdownPreviewStyles();
+  const styles = useThreadMarkdownStyles();
   return (
     <SelectableMarkdownText
       markdown={props.text}
       onCiteText={props.onCiteText}
-      textStyle={
-        props.muted
-          ? { ...styles.nativeTextStyle, color: styles.nativeTextStyle.mutedColor }
-          : styles.nativeTextStyle
-      }
+      textStyle={(props.inUserBubble ? styles.user : styles.assistant).nativeTextStyle}
       onLinkPress={(href) => void tryOpenWebLink(href, "markdown-link")}
       preserveSoftBreaks
     />
@@ -244,13 +243,13 @@ export const PaUserMessageRow = memo(function PaUserMessageRow(props: {
 }) {
   const { message } = props;
   const [expanded, setExpanded] = useState(false);
+  const bubbleColor = useUserBubbleColor();
   const text = message.text.trim();
-  const collapsible = text.length > COLLAPSE_USER_MESSAGE_CHARS;
   const citations = collectAssistantCitations(message.text);
   return (
-    <View className="items-end gap-1 pb-4">
+    <View className="items-end pb-4">
       {message.attachments?.length ? (
-        <View className="max-w-[85%]">
+        <View className={cn("max-w-[85%]", text && "mb-1.5")}>
           <PaMessageAttachments
             environmentId={props.environmentId}
             attachments={message.attachments}
@@ -258,45 +257,36 @@ export const PaUserMessageRow = memo(function PaUserMessageRow(props: {
         </View>
       ) : null}
       {text ? (
-        <View className="max-w-[85%] gap-1.5 rounded-2xl bg-user-bubble px-3.5 py-2.5">
-          {citations.length ? (
-            paMessageParts(message.text, citations).map((part) =>
-              part.kind === "quote" ? (
-                <PaQuoteCard
-                  key={part.start}
-                  citation={part.citation}
-                  onGoToMessage={props.onOpenCitation}
-                />
-              ) : (
-                <Text key={part.start} selectable className="text-base text-user-bubble-foreground">
-                  {part.text}
-                </Text>
-              ),
-            )
-          ) : (
-            <Text
-              selectable
-              className="text-base text-user-bubble-foreground"
-              numberOfLines={collapsible && !expanded ? 8 : undefined}
-            >
-              {message.text}
-            </Text>
+        <View
+          className={cn(
+            "max-w-[85%] rounded-[20px] bg-user-bubble px-3.5 py-2.5",
+            // Android does not reposition children after a maximum width clamps the bubble.
+            hasWideMessageBlock(message.text) && "w-[85%]",
           )}
-          {collapsible && !citations.length ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded }}
-              onPress={() => setExpanded((value) => !value)}
-              className="mt-1 self-end active:opacity-60"
-            >
-              <Text className="text-xs font-t3-medium text-user-bubble-foreground-muted">
-                {expanded ? <T>Collapse</T> : <T>Show full message</T>}
-              </Text>
-            </Pressable>
-          ) : null}
+        >
+          <CollapsibleUserMessageBody
+            collapsible
+            expanded={expanded}
+            onToggle={() => setExpanded((value) => !value)}
+            bubbleColor={bubbleColor}
+          >
+            <View className="gap-1.5">
+              {paMessageParts(message.text, citations).map((part) =>
+                part.kind === "quote" ? (
+                  <PaQuoteCard
+                    key={part.start}
+                    citation={part.citation}
+                    onGoToMessage={props.onOpenCitation}
+                  />
+                ) : (
+                  <PaMarkdown key={part.start} text={part.text} inUserBubble />
+                ),
+              )}
+            </View>
+          </CollapsibleUserMessageBody>
         </View>
       ) : null}
-      <View className="flex-row items-center gap-3 pe-1">
+      <View className="mt-1 flex-row items-center justify-end gap-1 pr-0.5">
         <PaTime timestamp={message.timestamp} />
         {text ? <CopyButton text={message.text} /> : null}
       </View>
@@ -380,7 +370,7 @@ export const PaAssistantMessageRow = memo(function PaAssistantMessageRow(props: 
       : undefined;
   return (
     <View className={props.compactBottom ? "px-1 pb-2" : "px-1 pb-4"}>
-      <PaMarkdown text={props.text} muted={props.commentary} onCiteText={citeText} />
+      <PaMarkdown text={props.text} onCiteText={citeText} />
       {choices?.length ? (
         <Sheet title={gt("Choose quote source")} onClose={() => setChoices(null)}>
           <ScrollView
@@ -411,7 +401,7 @@ export const PaAssistantMessageRow = memo(function PaAssistantMessageRow(props: 
         </Text>
       ) : null}
       {props.showMeta && !props.streaming && !props.commentary && props.text.trim() ? (
-        <View className="mt-1.5 flex-row items-center gap-3">
+        <View className="mt-1 flex-row items-center gap-1">
           <CopyButton text={props.text} />
           <PaTime timestamp={props.timestamp} />
         </View>
@@ -480,7 +470,7 @@ const PaWorkStepRow = memo(function PaWorkStepRow(props: {
         </Pressable>
         {expanded && hasContent ? (
           <View className="ms-6">
-            <PaMarkdown text={step.text} muted />
+            <PaMarkdown text={step.text} />
           </View>
         ) : null}
       </View>
@@ -598,14 +588,17 @@ export const PaWorkGroupRow = memo(function PaWorkGroupRow(props: {
   );
 });
 
-function PaElapsed(props: { readonly startedAt: number }) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ticks the running turn's elapsed seconds
-  useEffect(() => {
-    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, []);
-  return <>{formatPaElapsedSeconds(props.startedAt, nowMs)}</>;
+/** The running turn's header, as Code's chat shows it. */
+function PaWorkingLabel(props: { readonly startedAt: number | null }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const nowMs = useVisibleSecondClock(props.startedAt !== null);
+  if (props.startedAt === null) return gt("Working…");
+  const seconds = Math.floor((nowMs - props.startedAt) / 1_000);
+  return gt("Working for {duration}", {
+    duration:
+      seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt("{seconds}s", { seconds: 0 }),
+  });
 }
 
 function PaLiveWorkGroup(props: {
@@ -687,15 +680,12 @@ export const PaLiveTurnView = memo(function PaLiveTurnView(props: {
   return (
     <View>
       {running ? (
-        <View className="mb-2 flex-row items-baseline gap-2 border-b border-border-subtle px-1 pb-2">
-          <Text className="text-sm tabular-nums text-foreground-muted">
-            {liveTurn.startedAt ? (
-              <>
-                {gt("Working")} <PaElapsed startedAt={liveTurn.startedAt} />
-              </>
-            ) : (
-              gt("Working…")
-            )}
+        <View className="mb-1 min-h-11 flex-row items-center gap-2 border-b border-border-subtle px-2">
+          <Text
+            numberOfLines={1}
+            className="shrink-0 font-t3-medium text-sm tabular-nums text-foreground-muted"
+          >
+            <PaWorkingLabel startedAt={liveTurn.startedAt} />
           </Text>
           {liveTurn.statusText ? (
             <Text className="min-w-0 flex-1 text-xs text-foreground-tertiary" numberOfLines={1}>

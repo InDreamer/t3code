@@ -241,10 +241,10 @@ export function CreateBotDialog({
             <div className="flex items-center justify-between rounded-lg border border-border/60 px-3 py-2.5">
               <div>
                 <div className="font-medium text-sm">
-                  <T>Pin to the top of Bots</T>
+                  <T>Pin to top</T>
                 </div>
                 <div className="text-muted-foreground text-xs">
-                  <T>Show a large avatar in the shortcuts section</T>
+                  <T>Show in the pinned bots section</T>
                 </div>
               </div>
               <Switch checked={pinned} onCheckedChange={setPinned} />
