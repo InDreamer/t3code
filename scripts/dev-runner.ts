@@ -729,6 +729,10 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
         );
       }
     }
+    // Compiles only when its Swift sources changed.
+    if ((yield* HostProcess.Platform) === "darwin") {
+      yield* runRepoScript("apps/desktop/scripts/build-remote-screen.mjs", [], input.env);
+    }
   }
 
   if (
