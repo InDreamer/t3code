@@ -9,6 +9,7 @@ import type { RemoteScreenModifier } from "@t3tools/client-runtime/remote-screen
 import { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useIsFocused, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -22,6 +23,7 @@ import {
   ComposerToolbarScroller,
 } from "../../components/ComposerToolbar";
 import { AppText } from "../../components/ui/AppText";
+import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { SheetCloseButton } from "../../components/ui/SheetHeader";
 import { useAppForeground } from "../../lib/appState";
@@ -112,6 +114,8 @@ function RemoteScreenView({
         return setSession((current) => ({ ...current, end: message.reason }));
       case "modifiers":
         return setModifiers(message.modifiers);
+      case "clipboard":
+        return void Clipboard.setStringAsync(message.text).catch(() => undefined);
       case "held":
         return void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     }
@@ -171,16 +175,31 @@ function RemoteScreenView({
       ))}
     </ComposerToolbarScroller>
   );
+  const paste = () =>
+    void Clipboard.getStringAsync().then(
+      // iOS answers with nothing when the person says no.
+      (text) =>
+        text === "" ? Dialog.alert(gt("Could not read the clipboard")) : command("paste", text),
+      () => Dialog.alert(gt("Could not read the clipboard")),
+    );
   const shortcuts = (
     <Menu
       title={gt("Press on the Mac")}
-      actions={REMOTE_SCREEN_SHORTCUTS.map((shortcut) => ({
-        id: shortcut.id,
-        title: m(shortcut.label),
-        subtitle: shortcut.keys,
-        attributes: { disabled: !usable },
-      }))}
+      actions={[
+        {
+          id: "paste",
+          title: gt("Paste from this device"),
+          attributes: { disabled: !usable },
+        },
+        ...REMOTE_SCREEN_SHORTCUTS.map((shortcut) => ({
+          id: shortcut.id,
+          title: m(shortcut.label),
+          subtitle: shortcut.keys,
+          attributes: { disabled: !usable },
+        })),
+      ]}
       onPressAction={({ nativeEvent }) => {
+        if (nativeEvent.event === "paste") return paste();
         const shortcut = REMOTE_SCREEN_SHORTCUTS.find((entry) => entry.id === nativeEvent.event);
         if (shortcut) command("pressKey", shortcut.press);
       }}
@@ -205,23 +224,43 @@ function RemoteScreenView({
       onPress={() => command(keyboardVisible ? "blurKeyboard" : "focusKeyboard")}
     />
   );
+  const stateOf = (kind: "display" | "window", id: number) =>
+    session.source?.kind === kind && session.source.id === id ? ("on" as const) : ("off" as const);
   const view = (
     <Menu
       actions={[
-        { id: "fit", title: gt("Show the whole screen"), attributes: { disabled: !usable } },
-        ...(session.displays.length > 1
+        { id: "fit", title: gt("Reset zoom"), attributes: { disabled: !usable } },
+        ...(session.displays.length > 1 || session.source?.kind === "window"
           ? session.displays.map((display) => ({
               id: `display:${display.id}`,
-              title: display.name,
-              state: session.source?.id === display.id ? ("on" as const) : ("off" as const),
+              title:
+                session.displays.length > 1 && display.name !== ""
+                  ? display.name
+                  : gt("Whole screen"),
+              state: stateOf("display", display.id),
             }))
+          : []),
+        ...(session.windows.length > 0
+          ? [
+              {
+                id: "windows",
+                title: gt("One window"),
+                subactions: session.windows.map((window) => ({
+                  id: `window:${window.id}`,
+                  title: window.title || window.app,
+                  ...(window.title === "" ? {} : { subtitle: window.app }),
+                  state: stateOf("window", window.id),
+                })),
+              },
+            ]
           : []),
       ]}
       isAnchoredToRight
       onPressAction={({ nativeEvent }) => {
         if (nativeEvent.event === "fit") return command("fit");
-        const id = Number(nativeEvent.event.replace("display:", ""));
-        command("setSource", { kind: "display", id });
+        const [kind, id] = nativeEvent.event.split(":");
+        if (kind !== "display" && kind !== "window") return;
+        command("setSource", { kind, id: Number(id) });
       }}
     >
       <ComposerToolbarButton

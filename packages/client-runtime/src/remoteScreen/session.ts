@@ -16,6 +16,7 @@ export interface RemoteScreenSession {
   readonly end: RemoteScreenEnd | null;
   readonly permissions: RemoteScreenPermissions | null;
   readonly displays: Extract<RemoteScreenEvent, { type: "sources" }>["displays"];
+  readonly windows: Extract<RemoteScreenEvent, { type: "sources" }>["windows"];
   readonly source: RemoteScreenSource | null;
   readonly locked: boolean;
 }
@@ -25,6 +26,7 @@ export const INITIAL_REMOTE_SCREEN_SESSION: RemoteScreenSession = {
   end: null,
   permissions: null,
   displays: [],
+  windows: [],
   source: null,
   locked: false,
 };
@@ -41,9 +43,10 @@ export function applyRemoteScreenEvent(
     case "locked":
       return { ...session, locked: event.locked };
     case "sources":
-      return { ...session, displays: event.displays };
+      return { ...session, displays: event.displays, windows: event.windows };
     case "source":
       return { ...session, source: { kind: event.kind, id: event.id } };
+    case "clipboard":
     case "pulse":
       return session;
   }

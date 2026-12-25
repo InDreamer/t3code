@@ -6060,7 +6060,6 @@
   "3ecee35706900e10": "Gładzik",
   "65cdeff77a700d8c": "Naciśnij na Macu",
   "5f7fd60d306abde2": "Skróty",
-  "18e2799d5e659cd9": "Pokaż cały ekran",
   "46edecc2189d4076": "Opcje widoku",
   "f19f215c428c4c43": "Zamknij ekran zdalny",
   "397ec9636bdf6659": "Ekran zdalny",
@@ -6072,5 +6071,9 @@
   "3d3b18410c05ae12": "Otwórz ekran",
   "3eb244c59157fcf7": "Zezwól na nagrywanie ekranu",
   "6d8b2041f30b9597": "macOS zapyta na samym Macu.",
-  "42b591b5db166e9a": "Zezwól na mysz i klawiaturę"
+  "42b591b5db166e9a": "Zezwól na mysz i klawiaturę",
+  "ef819b6b6e11aa8e": "Wklej z tego urządzenia",
+  "ed8d5db95359cff4": "Resetuj powiększenie",
+  "58300dc3ff459b49": "Cały ekran",
+  "b08a92ce8c79748a": "Jedno okno"
 }

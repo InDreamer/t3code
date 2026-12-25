@@ -16,6 +16,7 @@ import { CommandIcon, KeyboardIcon, MaximizeIcon, MonitorIcon } from "lucide-rea
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
+import { copyArrivedText } from "~/lib/copyArrivedText";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useEnvironment } from "~/state/environments";
 import { readRemoteScreenAccess } from "~/state/remoteScreen";
@@ -28,8 +29,6 @@ import {
   MenuItem,
   MenuItemLabel,
   MenuPopup,
-  MenuRadioGroup,
-  MenuRadioItem,
   MenuShortcut,
   MenuTrigger,
 } from "../ui/menu";
@@ -38,6 +37,7 @@ import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { RemoteScreenNotice } from "./RemoteScreenNotice";
+import { RemoteScreenSourceMenu } from "./RemoteScreenSourceMenu";
 
 type TouchMode = "direct" | "trackpad";
 
@@ -94,6 +94,7 @@ function RemoteScreenView({
       onEvent: (event) => setSession((current) => applyRemoteScreenEvent(current, event)),
       onEnd: (end) => setSession((current) => ({ ...current, end })),
       onModifiers: setModifiers,
+      onClipboard: (text) => void copyArrivedText(text, gt("The Mac copied text")),
     }),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the viewer's socket, canvas and listeners
@@ -122,27 +123,12 @@ function RemoteScreenView({
           <h1 className="truncate">{environment?.label ?? gt("Remote screen")}</h1>
         </div>
         <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
-          {session.displays.length > 1 ? (
-            <Menu>
-              <MenuTrigger render={<Button size="sm" variant="ghost" disabled={!usable} />}>
-                <T context="noun, which monitor to show">Display</T>
-              </MenuTrigger>
-              <MenuPopup align="end" finalFocus={() => (focusScreen(), false)}>
-                <MenuRadioGroup
-                  value={session.source?.id ?? null}
-                  onValueChange={(id: number) =>
-                    viewerRef.current?.setSource({ kind: "display", id })
-                  }
-                >
-                  {session.displays.map((display) => (
-                    <MenuRadioItem key={display.id} value={display.id}>
-                      {display.name}
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-              </MenuPopup>
-            </Menu>
-          ) : null}
+          <RemoteScreenSourceMenu
+            session={session}
+            disabled={!usable}
+            onChange={(source) => viewerRef.current?.setSource(source)}
+            onClosed={focusScreen}
+          />
           <Menu>
             <MenuTrigger
               render={
@@ -181,7 +167,7 @@ function RemoteScreenView({
                   size="icon-sm"
                   variant="ghost"
                   disabled={!usable}
-                  aria-label={gt("Show the whole screen")}
+                  aria-label={gt("Reset zoom")}
                   onClick={() => viewerRef.current?.fit()}
                 />
               }
@@ -189,7 +175,7 @@ function RemoteScreenView({
               <MaximizeIcon />
             </TooltipTrigger>
             <TooltipPopup>
-              <T>Show the whole screen</T>
+              <T>Reset zoom</T>
             </TooltipPopup>
           </Tooltip>
         </div>

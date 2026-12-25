@@ -53,7 +53,7 @@ describe.skipIf(!directory)("remote screen helper", () => {
         locked: expect.any(Boolean),
         app: expect.anything(),
       },
-      { type: "sources", displays: expect.any(Array) },
+      { type: "sources", displays: expect.any(Array), windows: expect.any(Array) },
     ]);
     expect(NodeChildProcess.spawnSync(helper, []).status).toBe(64);
   });

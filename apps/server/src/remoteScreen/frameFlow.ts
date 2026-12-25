@@ -2,6 +2,8 @@
 // Copyright (c) 2025-2026 yetone. MIT License; see third-party-licenses.config.json.
 
 const MAX_IN_FLIGHT = 2;
+/** Video pictures are small, and at 30 a second several share one round trip. */
+const MAX_VIDEO_IN_FLIGHT = 6;
 const MAX_IN_FLIGHT_BYTES = 600_000;
 /** A picture not drawn by now counts as lost, so one missing ack cannot stop the rest. */
 const ACK_TIMEOUT_MS = 3_000;
@@ -19,16 +21,19 @@ const STALL_MS = 1_000;
 
 export interface FlowTier {
   readonly maxWidth: number;
+  /** For JPEG. */
   readonly quality: number;
+  /** For video, in bits per second. */
+  readonly bitrate: number;
 }
 
 /** Sharpest first. */
 export const FLOW_TIERS: readonly FlowTier[] = [
-  { maxWidth: 1920, quality: 0.6 },
-  { maxWidth: 1600, quality: 0.5 },
-  { maxWidth: 1280, quality: 0.5 },
-  { maxWidth: 960, quality: 0.45 },
-  { maxWidth: 640, quality: 0.4 },
+  { maxWidth: 1920, quality: 0.6, bitrate: 8_000_000 },
+  { maxWidth: 1600, quality: 0.5, bitrate: 4_000_000 },
+  { maxWidth: 1280, quality: 0.5, bitrate: 2_000_000 },
+  { maxWidth: 960, quality: 0.45, bitrate: 1_000_000 },
+  { maxWidth: 640, quality: 0.4, bitrate: 500_000 },
 ];
 
 /**
@@ -37,6 +42,8 @@ export const FLOW_TIERS: readonly FlowTier[] = [
  * pictures would pile up for seconds.
  */
 export class FrameFlow {
+  /** Whether pictures build on each other, as in H.264. */
+  video = false;
   private readonly inFlight = new Map<number, { readonly at: number; readonly bytes: number }>();
   private tierIndex = 0;
   private tierChangedAt = 0;
@@ -56,7 +63,8 @@ export class FrameFlow {
   canSend(now: number): boolean {
     this.expire(now);
     // On a slow link a second picture would only arrive older.
-    const most = this.delivery >= this.slowMark() / 2 ? 1 : MAX_IN_FLIGHT;
+    const most =
+      this.delivery >= this.slowMark() / 2 ? 1 : this.video ? MAX_VIDEO_IN_FLIGHT : MAX_IN_FLIGHT;
     if (this.inFlight.size >= most) return false;
     let bytes = 0;
     for (const frame of this.inFlight.values()) bytes += frame.bytes;
@@ -86,6 +94,7 @@ export class FrameFlow {
 
   summary() {
     return {
+      video: this.video,
       sent: this.sentCount,
       acked: this.ackedCount,
       lost: this.lostCount,

@@ -44,6 +44,7 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
+import { copyArrivedText } from "~/lib/copyArrivedText";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -111,25 +112,6 @@ const pressedButtonOf = (buttons: number): PreviewStreamMouseButton =>
 // Mouse thumb buttons: `button === 3` is Back, `button === 4` is Forward.
 const historyDeltaOf = (button: number): -1 | 1 | null =>
   button === 3 ? -1 : button === 4 ? 1 : null;
-
-/** Browsers may refuse a write that arrives after the key press; a toast button is a fresh gesture. */
-async function copyPageText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const id = toastManager.add({
-      type: "info",
-      title: m(msg("The page copied text")),
-      actionProps: {
-        children: m(msg("Copy", { $context: "verb, copies text to the clipboard" })),
-        onClick: () => {
-          toastManager.close(id);
-          void navigator.clipboard.writeText(text).catch(() => undefined);
-        },
-      },
-    });
-  }
-}
 
 function offerDownload(download: PreviewStreamDownload) {
   const id = toastManager.add({
@@ -426,7 +408,7 @@ export function ServerBrowserSurface(props: {
           const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
           if (placed) setAgentCursor(placed);
         },
-        onClipboard: (text) => void copyPageText(text),
+        onClipboard: (text) => void copyArrivedText(text, m(msg("The page copied text"))),
         onDownload: offerDownload,
         onPopup: popupOpened,
         onFileChooser: setFileChooser,

@@ -141,12 +141,11 @@ enum RemoteInput {
   /// A Mac takes the first click on another app's window as "come forward", and most views never
   /// see it. From a phone that is a tap that did nothing, so the app comes forward first.
   private static func activateApp(under point: CGPoint) {
-    guard let window = Windows.top(at: point), window.layer == 0,
-      let app = NSRunningApplication(processIdentifier: window.pid), !app.isActive
+    guard let window = Windows.top(at: point), window.layer == 0, !Windows.isActive(window.pid)
     else { return }
     Windows.activate(window.pid)
     let deadline = Date().addingTimeInterval(0.3)
-    while !app.isActive, Date() < deadline { usleep(5_000) }
+    while !Windows.isActive(window.pid), Date() < deadline { usleep(5_000) }
     // The app's own key window and first responder settle before the press reaches it.
     usleep(30_000)
   }
@@ -259,13 +258,12 @@ enum TransientPaste {
   static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
   static let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
 
-  private static let queue = DispatchQueue(label: "t3.remote-screen.paste")
   private static var saved: [[NSPasteboard.PasteboardType: Data]]?
   private static var pastedChangeCount = 0
   private static var restore: DispatchWorkItem?
 
   static func paste(_ text: String) {
-    queue.sync {
+    Clipboard.queue.sync {
       let pasteboard = NSPasteboard.general
       restore?.cancel()
       if saved == nil || pasteboard.changeCount != pastedChangeCount {
@@ -280,18 +278,19 @@ enum TransientPaste {
       pasteboard.setData(Data(), forType: transientType)
       pasteboard.setData(Data(), forType: concealedType)
       pastedChangeCount = pasteboard.changeCount
+      Clipboard.markSeen()
       RemoteInput.press(CGKeyCode(kVK_ANSI_V), holding: .maskCommand)
       // The app reads the clipboard before the next paste replaces it.
       usleep(40_000)
       let work = DispatchWorkItem { restoreClipboard() }
       restore = work
-      queue.asyncAfter(deadline: .now() + 0.8, execute: work)
+      Clipboard.queue.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
   }
 
   /// Also called as the helper exits, so a viewer who leaves mid-word loses nothing.
   static func finish() {
-    queue.sync {
+    Clipboard.queue.sync {
       restore?.cancel()
       restoreClipboard()
     }
@@ -311,5 +310,6 @@ enum TransientPaste {
         for (type, data) in types { item.setData(data, forType: type) }
         return item
       })
+    Clipboard.markSeen()
   }
 }

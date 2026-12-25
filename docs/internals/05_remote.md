@@ -77,6 +77,15 @@ through `/api/preview/tunnel` on the environment's own origin:
   The server asks only while the viewer keeps up, and a viewer acknowledges a picture once it is
   drawn, not once it arrived. An acknowledgement on receipt, or trusting socket backpressure, lets
   seconds of old pictures pile up in buffers nobody can see.
+- **Video is a chain.** JPEG pictures may be skipped; H.264 pictures build on each other, so the
+  helper encodes only what will be sent and the viewer decodes all of it, drawing the newest. A
+  viewer starts in JPEG and asks for H.264 once its browser says it can decode it, which browsers
+  answer only on secure pages. A failed or frozen decoder asks for JPEG again.
+- **Draw at the page's pace.** Pictures are drawn and acknowledged once per repaint. WebKit queues
+  canvas drawing in another process, and acknowledging faster than it paints delays the picture by
+  seconds while every number looks healthy.
+- **One helper at a time.** macOS interrupts a capture when another process with the same identity
+  starts one. A new viewer's helper starts only after the previous one is gone.
 - **Silence is failure.** A still screen sends no pictures, so the helper's pulse carries the last
   sequence number. The viewer starts over when pulses stop, or when they name pictures that never
   arrive. A dead connection can otherwise look like a quiet screen for minutes.

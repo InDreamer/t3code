@@ -6052,7 +6052,6 @@
   "3ecee35706900e10": "Trackpad",
   "65cdeff77a700d8c": "Appuyer sur le Mac",
   "5f7fd60d306abde2": "Raccourcis",
-  "18e2799d5e659cd9": "Afficher tout l’écran",
   "46edecc2189d4076": "Options d’affichage",
   "f19f215c428c4c43": "Fermer l’écran à distance",
   "397ec9636bdf6659": "Écran à distance",
@@ -6064,5 +6063,9 @@
   "3d3b18410c05ae12": "Ouvrir l’écran",
   "3eb244c59157fcf7": "Autoriser l’enregistrement de l’écran",
   "6d8b2041f30b9597": "macOS pose la question sur le Mac lui-même.",
-  "42b591b5db166e9a": "Autoriser la souris et le clavier"
+  "42b591b5db166e9a": "Autoriser la souris et le clavier",
+  "ef819b6b6e11aa8e": "Coller depuis cet appareil",
+  "ed8d5db95359cff4": "Réinitialiser le zoom",
+  "58300dc3ff459b49": "Écran entier",
+  "b08a92ce8c79748a": "Une seule fenêtre"
 }

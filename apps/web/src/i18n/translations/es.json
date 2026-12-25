@@ -13486,12 +13486,9 @@
   "b958c8607c850b28": "Escribir en el Mac",
   "397ec9636bdf6659": "Pantalla remota",
   "5f7fd60d306abde2": "Atajos",
-  "18e2799d5e659cd9": "Mostrar toda la pantalla",
   "9f71daeed6225279": "Modo táctil",
   "5a98a14713859be8": "Mostrar teclado",
-  "1bc5eded08b3ed3e": "Monitor",
   "8d21208fc2f2d2f6": "Pulsar en el Mac",
-  "b1fb8463b874c441": "Mostrar toda la pantalla",
   "a5537517628c7d0d": "Toque",
   "f3b49066b2b30ad7": "Trackpad",
   "2155409beda927e6": "Grabación de pantalla",
@@ -13508,5 +13505,11 @@
     },
     " lo siguiente, en el propio Mac:"
   ],
-  "fa215cbb03a38272": "ver controlar mac escritorio ratón teclado acceso remoto compartir pantalla teléfono seguridad"
+  "fa215cbb03a38272": "ver controlar mac escritorio ratón teclado acceso remoto compartir pantalla teléfono seguridad",
+  "34770763788aa79a": "Se copió texto en el Mac",
+  "ab3a87cb5e8450b3": "Restablecer zoom",
+  "58300dc3ff459b49": "Pantalla completa",
+  "4456135c06e3d155": "Elegir qué mostrar",
+  "5b16367cbda0e38f": "Ventana",
+  "b4c3a9c41e7d5c8c": "Una ventana"
 }

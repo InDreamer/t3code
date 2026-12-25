@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt } from "./baseSchemas.ts";
+import { REMOTE_SCREEN_CLIPBOARD_MAX_LENGTH } from "./remoteScreenFrame.ts";
 
 /** Serves the Mac's screen to one viewer, and takes that viewer's mouse and keyboard. */
 export const REMOTE_SCREEN_BASE_PATH = "/api/remote-screen";
@@ -39,7 +40,7 @@ export class RemoteScreenUnavailableError extends Schema.TaggedError<RemoteScree
 }
 
 export const RemoteScreenSource = Schema.Struct({
-  kind: Schema.Literal("display"),
+  kind: Schema.Literals(["display", "window"]),
   id: NonNegativeInt,
 });
 export type RemoteScreenSource = typeof RemoteScreenSource.Type;
@@ -49,12 +50,21 @@ const Fraction = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }
 const Modifiers = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 15 }));
 const WheelDelta = Schema.Finite.check(Schema.isBetween({ minimum: -10_000, maximum: 10_000 }));
 
+const ClipboardText = Schema.String.check(Schema.isMaxLength(REMOTE_SCREEN_CLIPBOARD_MAX_LENGTH));
+
 /** What a viewer sends. Positions are fractions of the picture, so they hold at any size. */
 export const RemoteScreenInput = Schema.Union([
   Schema.Struct({ type: Schema.Literal("ack"), sequence: NonNegativeInt }),
   /** Answers a pulse, so the server can tell a silent viewer from one that is gone. */
   Schema.Struct({ type: Schema.Literal("pong") }),
   Schema.Struct({ type: Schema.Literal("source"), source: RemoteScreenSource }),
+  /** What the viewer can show; JPEG until it says. H.264 starts over with a keyframe. */
+  Schema.Struct({
+    type: Schema.Literal("codec"),
+    codec: Schema.Literals(["jpeg", "h264"]),
+  }),
+  /** Replaces the Mac's clipboard. */
+  Schema.Struct({ type: Schema.Literal("clipboard"), text: ClipboardText }),
   Schema.Struct({
     type: Schema.Literal("pointer"),
     action: Schema.Literals(["move", "down", "up"]),
@@ -104,6 +114,10 @@ export const RemoteScreenEvent = Schema.Union([
         main: Schema.Boolean,
       }),
     ),
+    /** Front to back. */
+    windows: Schema.Array(
+      Schema.Struct({ id: NonNegativeInt, app: Schema.String, title: Schema.String }),
+    ),
   }),
   /** What is shown now. Sizes are points. */
   Schema.Struct({
@@ -112,6 +126,8 @@ export const RemoteScreenEvent = Schema.Union([
     width: NonNegativeInt,
     height: NonNegativeInt,
   }),
+  /** Someone copied something on the Mac. Null for anything but text, and for what must stay there. */
+  Schema.Struct({ type: Schema.Literal("clipboard"), text: Schema.NullOr(ClipboardText) }),
   /** Once a second, with the last picture sent: silence means the connection is gone. */
   Schema.Struct({ type: Schema.Literal("pulse"), sequence: NonNegativeInt }),
 ]);

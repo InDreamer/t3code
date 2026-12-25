@@ -22,6 +22,8 @@ export interface RemoteScreenStreamEvents {
   readonly onFrame: (frame: RemoteScreenFrame) => void;
   readonly onEvent: (event: RemoteScreenEvent) => void;
   readonly onConnectedChange: (connected: boolean) => void;
+  /** Pictures arrived but none reached the screen; the stream starts over. */
+  readonly onFrozen: () => void;
   readonly onEnd: (reason: RemoteScreenEnd) => void;
   /** The upgrade was refused; get fresh access and start a new stream. */
   readonly onUnauthorized: () => void;
@@ -80,7 +82,10 @@ export function createRemoteScreenStream(
     if (now - heardAt > SILENCE_MS) return drop();
     if (drawnSequence >= sentSequence) behindSince = null;
     else behindSince ??= now;
-    if (behindSince !== null && now - behindSince > FROZEN_MS) return drop();
+    if (behindSince !== null && now - behindSince > FROZEN_MS) {
+      events.onFrozen();
+      return drop();
+    }
     timer = setTimeout(watch, WATCH_INTERVAL_MS);
   };
 
@@ -152,6 +157,8 @@ export function createRemoteScreenStream(
   return {
     send,
     drawn: (sequence) => {
+      // Decoded for the connection before this one, which counted further.
+      if (sequence > sentSequence) return;
       drawnSequence = Math.max(drawnSequence, sequence);
       // A busy stream is always one picture behind; only standing still counts as frozen.
       behindSince = null;

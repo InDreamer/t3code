@@ -13491,12 +13491,9 @@
   "b958c8607c850b28": "Saisir sur le Mac",
   "397ec9636bdf6659": "Écran à distance",
   "5f7fd60d306abde2": "Raccourcis",
-  "18e2799d5e659cd9": "Afficher tout l’écran",
   "9f71daeed6225279": "Mode tactile",
   "5a98a14713859be8": "Afficher le clavier",
-  "1bc5eded08b3ed3e": "Moniteur",
   "8d21208fc2f2d2f6": "Appuyer sur le Mac",
-  "b1fb8463b874c441": "Afficher tout l’écran",
   "a5537517628c7d0d": "Toucher",
   "f3b49066b2b30ad7": "Trackpad",
   "2155409beda927e6": "Enregistrement de l’écran",
@@ -13513,5 +13510,11 @@
     },
     ", sur le Mac lui-même :"
   ],
-  "fa215cbb03a38272": "voir contrôler mac bureau souris clavier accès à distance partage d’écran téléphone sécurité"
+  "fa215cbb03a38272": "voir contrôler mac bureau souris clavier accès à distance partage d’écran téléphone sécurité",
+  "34770763788aa79a": "Du texte a été copié sur le Mac",
+  "ab3a87cb5e8450b3": "Réinitialiser le zoom",
+  "58300dc3ff459b49": "Écran entier",
+  "4456135c06e3d155": "Choisir ce qui est affiché",
+  "5b16367cbda0e38f": "Fenêtre",
+  "b4c3a9c41e7d5c8c": "Une seule fenêtre"
 }

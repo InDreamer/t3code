@@ -1,6 +1,8 @@
 // @effect-diagnostics globalTimers:off - This DOM code runs in a browser or WebView without an Effect runtime.
 import type { RemoteScreenEvent, RemoteScreenInput, RemoteScreenSource } from "@t3tools/contracts";
 
+import { REMOTE_SCREEN_CLIPBOARD_MAX_LENGTH } from "@t3tools/contracts/remote-screen-frame";
+
 import type { DeviceHubAccess } from "../device/hubAccess.ts";
 import { createRemoteScreenPainter } from "./painter.ts";
 import {
@@ -9,6 +11,7 @@ import {
   type RemoteScreenStream,
 } from "./stream.ts";
 import { type RemoteScreenTouchMode, TouchGestures } from "./touchGestures.ts";
+import { supportsRemoteScreenVideo } from "./videoDecoder.ts";
 import {
   clampView,
   FIT_VIEW,
@@ -51,12 +54,16 @@ export interface RemoteScreenViewerOptions {
   /** Modifiers armed for the next key or click. */
   readonly onModifiers?: (modifiers: ReadonlyArray<RemoteScreenModifier>) => void;
   readonly onHeld?: () => void;
+  /** Someone copied text on the Mac. */
+  readonly onClipboard?: (text: string) => void;
 }
 
 export interface RemoteScreenViewer {
   readonly setSource: (source: RemoteScreenSource) => void;
   readonly setTouchMode: (mode: RemoteScreenTouchMode) => void;
   readonly pressKey: (key: RemoteScreenKey) => void;
+  /** Puts `text` on the Mac's clipboard and presses ⌘V there. */
+  readonly paste: (text: string) => void;
   readonly toggleModifier: (modifier: RemoteScreenModifier) => void;
   readonly fit: () => void;
   readonly focusKeyboard: () => void;
@@ -79,6 +86,12 @@ type WheelInput = Extract<RemoteScreenInput, { type: "wheel" }>;
 
 const buttonOf = (button: number): PointerInput["button"] | null =>
   button === 0 ? "left" : button === 1 ? "middle" : button === 2 ? "right" : null;
+
+const isPaste = (event: KeyboardEvent) =>
+  (event.metaKey || event.ctrlKey) &&
+  !event.altKey &&
+  !event.shiftKey &&
+  event.key.toLowerCase() === "v";
 
 /** Shows a Mac's screen in `container` and turns input there into the Mac's own. */
 export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): RemoteScreenViewer {
@@ -136,6 +149,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
   let attempt = 0;
   /** The server ended it for a reason only the user can change. */
   let ended = false;
+  let video = false;
 
   const setLive = (next: boolean) => {
     if (live === next) return;
@@ -166,7 +180,13 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
       setLive(true);
       stream?.drawn(sequence);
     },
+    onVideoFailed: () => useVideo(false),
   });
+
+  const useVideo = (next: boolean) => {
+    video = next;
+    stream?.send({ type: "codec", codec: next ? "h264" : "jpeg" });
+  };
 
   const touchScreen = matchMedia("(pointer: coarse)").matches;
   const resizeObserver = new ResizeObserver(() => {
@@ -224,6 +244,13 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
       {
         onFrame: painter.paint,
         onEvent: (event) => {
+          if (event.type === "clipboard") {
+            copiedThere = true;
+            if (event.text !== null) {
+              sharedText = event.text;
+              options.onClipboard?.(event.text);
+            }
+          }
           if (event.type === "source") {
             const changed = source?.id !== event.id || source.kind !== event.kind;
             source = { kind: event.kind, id: event.id };
@@ -236,7 +263,13 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
           if (!connected) {
             releaseInput();
             setLive(false);
-          } else if (picked !== null) next.send({ type: "source", source: picked });
+            return;
+          }
+          if (video) next.send({ type: "codec", codec: "h264" });
+          if (picked !== null) next.send({ type: "source", source: picked });
+        },
+        onFrozen: () => {
+          video = false;
         },
         onEnd: (reason) => {
           ended = true;
@@ -517,6 +550,8 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
   const onKeyDown = (event: KeyboardEvent) => {
     keyHandled = false;
     if (event.isComposing || event.keyCode === 229 || event.key === "Unidentified") return;
+    // Pasting starts with this device's clipboard, which only the browser's own paste may read.
+    if (isPaste(event)) return;
     // Browsers send no keyup for keys released while Command is down.
     if (event.key === "Meta") releaseKeys();
     if (["Meta", "Control", "Alt", "Shift", "Dead", "Process"].includes(event.key)) return;
@@ -563,6 +598,27 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
     disarm();
   };
 
+  // The newest copy wins, wherever it was made. The Mac's own may be richer than text.
+  let copiedThere = false;
+  let sharedText: string | null = null;
+  const paste = (text: string) => {
+    if (text.length > REMOTE_SCREEN_CLIPBOARD_MAX_LENGTH) return;
+    if (text.length > 0 && send({ type: "clipboard", text })) {
+      sharedText = text;
+      copiedThere = false;
+    }
+    pressKey({ code: "KeyV", key: "v", modifiers: ["meta"] });
+  };
+  const onPaste = (event: ClipboardEvent) => {
+    event.preventDefault();
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    paste(copiedThere || text === sharedText ? "" : text);
+  };
+  // Whoever leaves may copy something elsewhere and come back with it.
+  const onLeave = () => {
+    copiedThere = false;
+  };
+
   const releaseInput = () => {
     gestures.cancel();
     pendingMove = pendingWheel = null;
@@ -598,9 +654,14 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
   // Copying the field would put its sentinel on this device's clipboard.
   input.addEventListener("copy", preventDefault);
   input.addEventListener("cut", preventDefault);
+  input.addEventListener("paste", onPaste);
+  window.addEventListener("blur", onLeave);
   resetInput();
   options.onStatus("connecting");
   connect();
+  void supportsRemoteScreenVideo().then((supported) => {
+    if (supported && !stopped) useVideo(true);
+  });
 
   return {
     setSource: (next) => {
@@ -612,6 +673,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
       gestures.setMode(mode);
     },
     pressKey,
+    paste,
     toggleModifier: (modifier) => {
       armed ^= MODIFIER_BITS[modifier];
       options.onModifiers?.(armedModifiers());
@@ -628,6 +690,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
       painter.stop();
       resizeObserver.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", onLeave);
       canvas.remove();
       input.remove();
     },

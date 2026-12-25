@@ -15,6 +15,7 @@ export type ScreenStreamMessage =
   | { readonly type: "event"; readonly event: RemoteScreenEvent }
   | { readonly type: "end"; readonly reason: RemoteScreenEnd }
   | { readonly type: "modifiers"; readonly modifiers: ReadonlyArray<RemoteScreenModifier> }
+  | { readonly type: "clipboard"; readonly text: string }
   | { readonly type: "held" };
 
 export function screenStreamDocument(configuration: ScreenStreamConfiguration, script: string) {

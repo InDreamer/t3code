@@ -16,6 +16,10 @@ struct Command: Decodable {
   /// `next`: the picture asked for.
   var maxWidth: Int?
   var quality: Double?
+  /// `h264`, or JPEG.
+  var codec: String?
+  var bitrate: Int?
+  var keyframe: Bool?
   /// `pointer` and `wheel`: fractions (0...1) of the picture.
   var x: Double?
   var y: Double?
@@ -34,6 +38,8 @@ struct Command: Decodable {
 
 enum Codec: UInt8 {
   case jpeg = 1
+  /// Annex B, in the order it was encoded.
+  case h264 = 2
 }
 
 enum Output {

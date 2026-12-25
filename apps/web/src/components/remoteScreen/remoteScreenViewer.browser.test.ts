@@ -38,8 +38,56 @@ async function pictureMessage(sequence: number): Promise<ArrayBuffer> {
   return message.buffer;
 }
 
-async function connect(options: Partial<RemoteScreenViewerOptions> = {}) {
+/** An H.264 decoder; test browsers come without one. `fails` breaks on the first picture. */
+const fakeDecoder = (fails: boolean) => {
+  const configured: string[] = [];
+  return class {
+    static isConfigSupported = () => Promise.resolve({ supported: true });
+    static readonly configured = configured;
+    state = "unconfigured";
+    private readonly callbacks: VideoDecoderInit;
+    constructor(callbacks: VideoDecoderInit) {
+      this.callbacks = callbacks;
+    }
+    configure({ codec }: VideoDecoderConfig) {
+      this.state = "configured";
+      configured.push(codec);
+    }
+    decode(chunk: EncodedVideoChunk) {
+      if (fails) {
+        this.state = "closed";
+        this.callbacks.error(new DOMException("no", "EncodingError"));
+        return;
+      }
+      const canvas = new OffscreenCanvas(400, 200);
+      canvas.getContext("2d");
+      this.callbacks.output(new VideoFrame(canvas, { timestamp: chunk.timestamp }));
+    }
+    close() {
+      this.state = "closed";
+    }
+  };
+};
+
+function videoMessage(sequence: number, keyframe: boolean): ArrayBuffer {
+  const parameters = [0, 0, 0, 1, 0x67, 0x64, 0x0c, 0x28, 1];
+  const data = keyframe ? [...parameters, 0, 0, 0, 1, 0x65, 1] : [0, 0, 0, 1, 0x41, 1];
+  const message = new Uint8Array(18 + data.length);
+  const header = new DataView(message.buffer);
+  message.set([2, keyframe ? 1 : 0]);
+  header.setUint16(2, 400);
+  header.setUint16(4, 200);
+  header.setUint32(6, sequence);
+  message.set(data, 18);
+  return message.buffer;
+}
+
+async function connect(
+  options: Partial<RemoteScreenViewerOptions> = {},
+  decoder?: ReturnType<typeof fakeDecoder>,
+) {
   vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal("VideoDecoder", decoder);
   const container = document.createElement("div");
   // Wider than the picture: it fits at 400x200 with 100px bars at the sides.
   container.style.cssText = "position:fixed;left:0;top:0;width:600px;height:200px";
@@ -70,6 +118,7 @@ async function connect(options: Partial<RemoteScreenViewerOptions> = {}) {
   const input = container.querySelector("textarea")!;
   const take = () => socket.sent.splice(0);
   return {
+    socket,
     viewer,
     canvas,
     input,
@@ -165,4 +214,66 @@ it("lets go of a held key and button when the viewer loses focus or stops", asyn
   expect(take()).toMatchObject([{ type: "key", action: "up", code: "ArrowDown" }]);
   viewer.stop();
   expect(take()).toMatchObject([{ type: "pointer", action: "up", button: "left" }]);
+});
+
+it("asks for video where it can be decoded, and draws every picture of it", async () => {
+  const decoder = fakeDecoder(false);
+  using screen = await connect({}, decoder);
+  const { socket, take } = screen;
+  const sent: RemoteScreenInput[] = [];
+  await vi.waitFor(() => {
+    sent.push(...take());
+    expect(sent).toContainEqual({ type: "codec", codec: "h264" });
+  });
+  socket.dispatchEvent(new MessageEvent("message", { data: videoMessage(2, true) }));
+  await vi.waitFor(() => expect(take()).toEqual([{ type: "ack", sequence: 2 }]));
+  socket.dispatchEvent(new MessageEvent("message", { data: videoMessage(3, false) }));
+  await vi.waitFor(() => expect(take()).toEqual([{ type: "ack", sequence: 3 }]));
+  expect(decoder.configured).toEqual(["avc1.640c28"]);
+});
+
+it("goes back to JPEG when the decoder fails", async () => {
+  using screen = await connect({}, fakeDecoder(true));
+  const { socket, take } = screen;
+  await vi.waitFor(() => expect(take()).toContainEqual({ type: "codec", codec: "h264" }));
+  take();
+  socket.dispatchEvent(new MessageEvent("message", { data: videoMessage(2, true) }));
+  expect(take()).toEqual([{ type: "codec", codec: "jpeg" }]);
+  socket.dispatchEvent(new MessageEvent("message", { data: videoMessage(3, false) }));
+  socket.dispatchEvent(new MessageEvent("message", { data: await pictureMessage(4) }));
+  await vi.waitFor(() => expect(take()).toEqual([{ type: "ack", sequence: 4 }]));
+});
+
+it("pastes this device's clipboard, unless the Mac's copy is newer", async () => {
+  const onClipboard = vi.fn();
+  using screen = await connect({ onClipboard });
+  const { socket, input, take } = screen;
+  take();
+  const paste = (text: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  };
+  const press = [
+    { type: "key", action: "down", code: "KeyV", key: "v", modifiers: 4 },
+    { type: "key", action: "up", code: "KeyV", key: "v", modifiers: 4 },
+  ];
+  paste("from here");
+  expect(take()).toEqual([{ type: "clipboard", text: "from here" }, ...press]);
+  // An image copied on the Mac, while this device still holds older text.
+  const copied = (text: string | null) =>
+    socket.dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify({ type: "clipboard", text }) }),
+    );
+  copied(null);
+  paste("older");
+  expect(take()).toEqual(press);
+  expect(onClipboard).not.toHaveBeenCalled();
+  copied("from there");
+  expect(onClipboard).toHaveBeenCalledWith("from there");
+  window.dispatchEvent(new Event("blur"));
+  paste("from there");
+  expect(take()).toEqual(press);
+  paste("copied elsewhere");
+  expect(take()).toEqual([{ type: "clipboard", text: "copied elsewhere" }, ...press]);
 });

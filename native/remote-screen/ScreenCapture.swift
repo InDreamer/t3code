@@ -7,21 +7,29 @@ import ScreenCaptureKit
 import UniformTypeIdentifiers
 import VideoToolbox
 
-/// Holds the newest picture of the screen and encodes it only when the server asks for one, so a
-/// slow link skips pictures instead of queueing them.
+/// Holds the newest picture of a display or window and encodes it only when the server asks for
+/// one, so a slow link skips pictures instead of queueing them.
 final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
-  private static let framesPerSecond: Int32 = 30
+  static let framesPerSecond: Int32 = 30
   /// ScreenCaptureKit reports even an unchanged screen, so silence this long is a dead stream.
   private static let silenceLimit: TimeInterval = 4
-  private static let restartDelay: TimeInterval = 1
+  private static let restartDelay: TimeInterval = 0.5
+  /// A moving screen leaves few bits for each picture. Once it is still, this many more passes
+  /// over the same one sharpen it.
+  private static let sharpenings = 5
+  private static let sharpenDelay: TimeInterval = 0.12
 
   private struct Picture {
     let pixels: CVPixelBuffer
     let capturedAt: Date
   }
-  private struct Request {
+  struct Request {
     let maxWidth: Int
+    /// For JPEG.
     let quality: Double
+    let video: Bool
+    let bitrate: Int
+    let keyframe: Bool
   }
 
   private let queue = DispatchQueue(label: "t3.remote-screen.capture", qos: .userInteractive)
@@ -29,23 +37,31 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   private var stream: SCStream?
   /// Rises with every start, so a slow start that was overtaken does not install its stream.
   private var generation = 0
-  private var display: CGDirectDisplayID = 0
   private var pixelSize = CGSize.zero
   private var maxWidth = 1280
   private var latest: Picture?
   private var latestSent = true
+  private var sharpened = 0
   private var waiting: Request?
+  private var encoder: VideoEncoder?
+  private var encoderFailed = false
+  private var sources: NSDictionary = [:]
   private var sequence: UInt32 = 0
   private var lastSample = Date()
   private var locked = false
   /// Screen recording and accessibility, as last reported.
   private var granted = [Permissions.screenRecording, Permissions.accessibility]
-  private var stopped = false
+  /// Nothing to show until the server asks, nor after someone at the Mac pressed Stop Sharing.
+  private var stopped = true
 
   private let boundsLock = NSLock()
   private var sourceBounds = CGRect.null
+  private var shownWindow: CGWindowID?
 
   // MARK: - Commands
+
+  /// What can be shown, before anything is.
+  func open() { queue.sync(execute: reportSources) }
 
   func start(_ source: SourceRequest?) {
     queue.async {
@@ -55,16 +71,21 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
   }
 
-  func next(maxWidth: Int, quality: Double) {
+  func next(_ request: Request) {
     queue.async {
-      self.waiting = Request(maxWidth: maxWidth, quality: quality)
-      if maxWidth != self.maxWidth {
-        self.maxWidth = maxWidth
+      self.waiting = request
+      if request.maxWidth != self.maxWidth {
+        self.maxWidth = request.maxWidth
         self.resize()
       }
+      // A viewer that starts over has nothing to build on, even while the screen is still.
+      if request.keyframe, self.latest != nil { self.latestSent = false }
       self.sendIfReady()
     }
   }
+
+  /// The one window shown, or nil for a whole display.
+  var window: CGWindowID? { boundsLock.withLock { shownWindow } }
 
   /// Fractions of the picture to global points, or nil while there is nothing to point at.
   func point(x: Double, y: Double) -> CGPoint? {
@@ -77,9 +98,12 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       y: sourceBounds.minY + min(max(y, 0), 1) * (sourceBounds.height - 1))
   }
 
-  /// Once a second: notices a lock, a stream that died, and tells the viewer it is still alive.
+  /// Once a second: notices a lock, a stream that died, and windows that came, went or changed,
+  /// and tells the viewer it is still alive.
   func tick() {
     queue.async {
+      self.reportSources()
+      self.followWindow()
       // Someone may answer macOS while the viewer watches.
       let granted = [Permissions.screenRecording, Permissions.accessibility]
       if granted != self.granted {
@@ -99,7 +123,8 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
           self.restart()
         }
       }
-      if !self.locked, !self.stopped, self.stream != nil,
+      // Also when a start never came to anything: macOS drops those calls while it recovers.
+      if !self.locked, !self.stopped, granted[0],
         Date().timeIntervalSince(self.lastSample) > Self.silenceLimit
       {
         Output.log("Screen capture went silent; restarting it.")
@@ -111,9 +136,43 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
   func displaysChanged() {
     queue.async {
-      Output.event("sources", Sources.list())
-      if !self.stopped, self.stream != nil { self.restart() }
+      self.reportSources()
+      if !self.stopped { self.restart() }
     }
+  }
+
+  private func reportSources() {
+    let current = Sources.list()
+    guard !sources.isEqual(current) else { return }
+    sources = current as NSDictionary
+    Output.event("sources", current)
+  }
+
+  /// A window can move and change size, and it can go away: then its display is shown instead.
+  private func followWindow() {
+    guard let id = window, stream != nil else { return }
+    guard let bounds = Windows.find(id)?.bounds else {
+      requested = nil
+      restart()
+      return
+    }
+    let old = boundsLock.withLock {
+      defer { sourceBounds = bounds }
+      return sourceBounds
+    }
+    guard old.size != bounds.size, old.width > 0 else { return }
+    let scale = pixelSize.width / old.width
+    pixelSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+    resize()
+    reportSource("window", id, bounds)
+  }
+
+  private func reportSource(_ kind: String, _ id: UInt32, _ bounds: CGRect) {
+    Output.event(
+      "source",
+      [
+        "kind": kind, "id": Int(id), "width": Int(bounds.width), "height": Int(bounds.height),
+      ])
   }
 
   // MARK: - Stream
@@ -123,11 +182,15 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     stream?.stopCapture { _ in }
     stream = nil
     latest = nil
-    boundsLock.withLock { sourceBounds = .null }
+    boundsLock.withLock {
+      sourceBounds = .null
+      shownWindow = nil
+    }
   }
 
   private func restart() {
     discard()
+    lastSample = Date()
     guard !locked else { return }
     guard Permissions.screenRecording else {
       Output.event("permission", Permissions.describe())
@@ -149,19 +212,37 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 
   private func begin(_ content: SCShareableContent, _ generation: Int) {
-    let main = CGMainDisplayID()
-    let target =
-      content.displays.first { $0.displayID == requested?.id }
-      ?? content.displays.first { $0.displayID == main } ?? content.displays[0]
-    display = target.displayID
-    let bounds = CGDisplayBounds(display)
-    let mode = CGDisplayCopyDisplayMode(display)
-    pixelSize = CGSize(
-      width: mode?.pixelWidth ?? Int(bounds.width), height: mode?.pixelHeight ?? Int(bounds.height))
-    boundsLock.withLock { sourceBounds = bounds }
-    let filter = SCContentFilter(
-      display: target, excludingApplications: [], exceptingWindows: [])
-    let stream = SCStream(filter: filter, configuration: configuration(), delegate: self)
+    let window =
+      requested?.kind == "window" ? content.windows.first { $0.windowID == requested?.id } : nil
+    let filter: SCContentFilter
+    let bounds: CGRect
+    let source: (kind: String, id: UInt32)
+    if let window {
+      filter = SCContentFilter(desktopIndependentWindow: window)
+      bounds = window.frame
+      let scale = CGFloat(filter.pointPixelScale)
+      pixelSize = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+      source = ("window", window.windowID)
+    } else {
+      let main = CGMainDisplayID()
+      let display =
+        content.displays.first { requested?.kind == "display" && $0.displayID == requested?.id }
+        ?? content.displays.first { $0.displayID == main } ?? content.displays[0]
+      filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+      bounds = CGDisplayBounds(display.displayID)
+      let mode = CGDisplayCopyDisplayMode(display.displayID)
+      pixelSize = CGSize(
+        width: mode?.pixelWidth ?? Int(bounds.width),
+        height: mode?.pixelHeight ?? Int(bounds.height))
+      source = ("display", display.displayID)
+    }
+    boundsLock.withLock {
+      sourceBounds = bounds
+      shownWindow = window?.windowID
+    }
+    let configuration = self.configuration()
+    let size = (width: configuration.width, height: configuration.height)
+    let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
     do {
       try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
     } catch {
@@ -170,7 +251,6 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
       return
     }
     self.stream = stream
-    lastSample = Date()
     stream.startCapture { error in
       guard let error else { return }
       self.queue.async {
@@ -180,12 +260,9 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.retry()
       }
     }
-    Output.event(
-      "source",
-      [
-        "kind": "display", "id": Int(display), "width": Int(bounds.width),
-        "height": Int(bounds.height),
-      ])
+    reportSource(source.kind, source.id, bounds)
+    // Getting an encoder can take longer than the first picture does.
+    if waiting?.video == true { _ = videoEncoder(size.width, size.height) }
   }
 
   private func retry() {
@@ -206,6 +283,7 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     configuration.colorSpaceName = CGColorSpace.sRGB
     configuration.queueDepth = 4
     configuration.showsCursor = true
+    configuration.ignoreShadowsSingleWindow = true
     return configuration
   }
 
@@ -252,6 +330,7 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     else { return }
     latest = Picture(pixels: pixels, capturedAt: Date())
     latestSent = false
+    sharpened = 0
     sendIfReady()
   }
 
@@ -259,14 +338,47 @@ final class ScreenCapture: NSObject, SCStreamOutput, SCStreamDelegate {
 
   private func sendIfReady() {
     guard let request = waiting, !latestSent, let picture = latest else { return }
-    guard let data = jpeg(picture.pixels, quality: request.quality) else { return }
+    let width = CVPixelBufferGetWidth(picture.pixels)
+    let height = CVPixelBufferGetHeight(picture.pixels)
+    let codec: Codec
+    let encoded: (data: Data, keyframe: Bool)
+    if request.video, let encoder = videoEncoder(width, height) {
+      guard
+        let video = encoder.encode(
+          picture.pixels, bitrate: request.bitrate, keyframe: request.keyframe)
+      else { return sharpenLater() }
+      (codec, encoded) = (.h264, video)
+    } else {
+      guard let data = jpeg(picture.pixels, quality: request.quality) else { return }
+      (codec, encoded) = (.jpeg, (data, true))
+    }
     waiting = nil
     latestSent = true
     sequence &+= 1
     Output.frame(
-      .jpeg, keyframe: true, width: CVPixelBufferGetWidth(picture.pixels),
-      height: CVPixelBufferGetHeight(picture.pixels), sequence: sequence,
-      capturedAt: picture.capturedAt, data: data)
+      codec, keyframe: encoded.keyframe, width: width, height: height, sequence: sequence,
+      capturedAt: picture.capturedAt, data: encoded.data)
+    if codec == .h264 { sharpenLater() }
+  }
+
+  /// Without a working encoder everything goes out as JPEG, which every viewer can show.
+  private func videoEncoder(_ width: Int, _ height: Int) -> VideoEncoder? {
+    if encoderFailed { return nil }
+    if let encoder, encoder.width == width, encoder.height == height { return encoder }
+    encoder = VideoEncoder(width: width, height: height)
+    encoderFailed = encoder == nil
+    return encoder
+  }
+
+  private func sharpenLater() {
+    guard sharpened < Self.sharpenings, let pixels = latest?.pixels else { return }
+    queue.asyncAfter(deadline: .now() + Self.sharpenDelay) {
+      guard let latest = self.latest, latest.pixels === pixels else { return }
+      self.sharpened += 1
+      self.latest = Picture(pixels: pixels, capturedAt: Date())
+      self.latestSent = false
+      self.sendIfReady()
+    }
   }
 
   private func jpeg(_ pixels: CVPixelBuffer, quality: Double) -> Data? {
@@ -300,7 +412,11 @@ enum Sources {
           "id": Int(id), "name": names[id] ?? "", "width": Int(bounds.width),
           "height": Int(bounds.height), "main": id == CGMainDisplayID(),
         ] as [String: Any]
-      }
+      },
+      "windows": Windows.list().prefix(50).map { window in
+        ["id": Int(window.id), "app": window.app, "title": String(window.title.prefix(200))]
+          as [String: Any]
+      },
     ]
   }
 }

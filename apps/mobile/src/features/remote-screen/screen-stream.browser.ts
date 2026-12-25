@@ -36,6 +36,7 @@ export function start({ labels, touchMode }: ScreenStreamConfiguration) {
     onEvent: (event) => post({ type: "event", event }),
     onEnd: (reason) => post({ type: "end", reason }),
     onModifiers: (modifiers) => post({ type: "modifiers", modifiers }),
+    onClipboard: (text) => post({ type: "clipboard", text }),
     onHeld: () => post({ type: "held" }),
   });
 }

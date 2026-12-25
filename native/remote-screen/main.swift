@@ -39,9 +39,12 @@ func serve() -> Never {
       capture.start(command.source)
     case "next":
       capture.next(
-        maxWidth: min(max(command.maxWidth ?? 1280, 160), 3840),
-        quality: command.quality ?? 0.55)
-    case "pointer", "wheel", "key", "text":
+        ScreenCapture.Request(
+          maxWidth: min(max(command.maxWidth ?? 1280, 160), 3840),
+          quality: command.quality ?? 0.55, video: command.codec == "h264",
+          bitrate: min(max(command.bitrate ?? 4_000_000, 100_000), 50_000_000),
+          keyframe: command.keyframe ?? false))
+    case "pointer", "wheel", "key", "text", "clipboard":
       input.async { handleInput(command) }
     default:
       break
@@ -51,14 +54,30 @@ func serve() -> Never {
   func handleInput(_ command: Command) {
     // Unlocking the Mac from here is deliberately impossible.
     guard Permissions.accessibility, !Permissions.screenLocked else { return }
+    if command.type == "clipboard" {
+      if let text = command.text { Clipboard.set(text) }
+      return
+    }
+    // Moving the pointer and letting go need nothing in front.
+    if let window = capture.window, command.action != "move", command.action != "up",
+      !Windows.bringForward(window)
+    {
+      return
+    }
     switch command.type {
     case "pointer":
       guard let point = capture.point(x: command.x ?? .nan, y: command.y ?? .nan) else { return }
+      // Something else may float above the one window the viewer sees. It must not take the click.
+      if command.action == "down", let window = capture.window, !Windows.receives(window, at: point)
+      {
+        return
+      }
       RemoteInput.pointer(
         action: command.action ?? "", button: command.button, clicks: command.clicks,
         modifiers: command.modifiers, at: point)
     case "wheel":
       guard let point = capture.point(x: command.x ?? .nan, y: command.y ?? .nan) else { return }
+      if let window = capture.window, !Windows.receives(window, at: point) { return }
       RemoteInput.wheel(
         deltaX: command.deltaX ?? 0, deltaY: command.deltaY ?? 0, modifiers: command.modifiers,
         at: point)
@@ -72,10 +91,11 @@ func serve() -> Never {
   }
 
   Output.event("permission", Permissions.describe())
-  Output.event("sources", Sources.list())
+  capture.open()
   NotificationCenter.default.addObserver(
     forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
   ) { _ in capture.displaysChanged() }
+  Clipboard.watch()
   let timer = Timer(timeInterval: 1, repeats: true) { _ in capture.tick() }
   RunLoop.main.add(timer, forMode: .common)
 

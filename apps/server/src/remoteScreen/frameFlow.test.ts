@@ -24,6 +24,19 @@ describe("FrameFlow", () => {
     expect(flow.canSend(0)).toBe(false);
   });
 
+  it("keeps more video pictures on the way, until they arrive slowly", () => {
+    const flow = new FrameFlow();
+    flow.video = true;
+    for (let sequence = 1; sequence <= 6; sequence++) {
+      expect(flow.canSend(0)).toBe(true);
+      flow.sent(sequence, 5_000, 0);
+    }
+    expect(flow.canSend(0)).toBe(false);
+    flow.acked(6, 800);
+    flow.sent(7, 5_000, 800);
+    expect(flow.canSend(800)).toBe(false);
+  });
+
   it("does not wait forever for a lost ack", () => {
     const flow = new FrameFlow();
     flow.sent(1, 100, 0);

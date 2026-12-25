@@ -31,9 +31,9 @@ const encode = (kind: 0 | 1, payload: Uint8Array) => {
   return new Uint8Array(message);
 };
 const event = (value: object) => encode(0, Buffer.from(JSON.stringify(value)));
-const frame = (sequence: number) => {
+const frame = (sequence: number, codec: "jpeg" | "h264" = "jpeg") => {
   const payload = Buffer.alloc(19);
-  payload.writeUInt8(1, 0);
+  payload.writeUInt8(codec === "h264" ? 2 : 1, 0);
   payload.writeUInt16BE(1920, 2);
   payload.writeUInt16BE(1080, 4);
   payload.writeUInt32BE(sequence, 6);
@@ -142,13 +142,42 @@ describe("RemoteScreen", () => {
     }),
   );
 
-  it.effect("a new viewer replaces the current one, whose helper ends", () =>
+  it.effect("sends video on request, starting it over with a keyframe each time", () =>
+    Effect.gen(function* () {
+      const { connect } = yield* setup();
+      const { helper, inputs } = yield* connect;
+      yield* Queue.take(helper.commands);
+      yield* Queue.take(helper.commands);
+      const next = {
+        type: "next",
+        maxWidth: 1000,
+        quality: 0.6,
+        codec: "h264",
+        bitrate: 8_000_000,
+      };
+      yield* Queue.offer(inputs, { type: "codec", codec: "h264" });
+      expect(yield* Queue.take(helper.commands)).toEqual({ ...next, keyframe: true });
+      yield* Queue.offer(helper.output, frame(1, "h264"));
+      expect(yield* Queue.take(helper.commands)).toEqual({ ...next, keyframe: false });
+      yield* Queue.offer(inputs, { type: "codec", codec: "h264" });
+      expect(yield* Queue.take(helper.commands)).toEqual({ ...next, keyframe: true });
+      yield* Queue.offer(inputs, { type: "codec", codec: "jpeg" });
+      expect(yield* Queue.take(helper.commands)).toEqual({
+        type: "next",
+        maxWidth: 1000,
+        quality: 0.6,
+      });
+    }),
+  );
+
+  it.effect("a new viewer replaces the current one, once its helper is gone", () =>
     Effect.gen(function* () {
       const { connect } = yield* setup();
       const first = yield* connect;
       const second = yield* connect;
+      // Two helpers at once would interrupt each other's capture.
+      expect(yield* Deferred.isDone(first.helper.ended)).toBe(true);
       expect(yield* Fiber.join(first.session)).toBe("replaced");
-      yield* Deferred.await(first.helper.ended);
       yield* Queue.offer(second.helper.output, event({ type: "pulse", sequence: 0 }));
       expect(yield* Queue.take(second.sent)).toBe('{"type":"pulse","sequence":0}');
     }),

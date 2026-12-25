@@ -6058,7 +6058,6 @@
   "3ecee35706900e10": "Styrplatta",
   "65cdeff77a700d8c": "Tryck på Macen",
   "5f7fd60d306abde2": "Kortkommandon",
-  "18e2799d5e659cd9": "Visa hela skärmen",
   "46edecc2189d4076": "Visningsalternativ",
   "f19f215c428c4c43": "Stäng fjärrskärmen",
   "397ec9636bdf6659": "Fjärrskärm",
@@ -6070,5 +6069,9 @@
   "3d3b18410c05ae12": "Öppna skärmen",
   "3eb244c59157fcf7": "Tillåt skärminspelning",
   "6d8b2041f30b9597": "macOS frågar på själva Macen.",
-  "42b591b5db166e9a": "Tillåt mus och tangentbord"
+  "42b591b5db166e9a": "Tillåt mus och tangentbord",
+  "ef819b6b6e11aa8e": "Klistra in från den här enheten",
+  "ed8d5db95359cff4": "Återställ zoom",
+  "58300dc3ff459b49": "Hela skärmen",
+  "b08a92ce8c79748a": "Ett fönster"
 }

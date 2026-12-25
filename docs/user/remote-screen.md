@@ -16,16 +16,19 @@ A device you paired before this feature existed has no permission for it. Pair i
 
 - **Mouse and keyboard**: Click, drag, scroll, and type as usual. Characters arrive as you typed them, whatever keyboard layout the Mac uses.
 - **Shortcuts your own computer keeps**: Your browser or system takes some keys, such as ⌘W and ⌘Tab, for itself. Press them from the **Shortcuts** menu instead.
-- **Zoom**: Pinch on a trackpad or touchscreen, or hold Control and scroll. **Show the whole screen** resets it.
+- **Zoom**: Pinch on a trackpad or touchscreen, or hold Control and scroll. **Reset zoom** shows everything again.
+- **What to show**: Choose a display, or one window, from the menu that names what you see now. One window is easier to read on a phone. It comes to the front when you click or type, and its menus show only when you view the whole screen. If the window closes, you are back at the whole screen.
+- **Clipboard**: Text you copy on the Mac while you watch is copied on this device too. Press ⌘V (Ctrl+V on other systems) to paste what you copied here. Whichever copy is newer is pasted. Text that a password manager marks as secret stays on the Mac.
 
 On a phone or tablet:
 
-- **Tap** mode: Tap to click, and tap twice to double-click. Swipe to scroll. Hold until you feel a tap back, then drag, or let go for a right click.
+- **Tap** mode: Tap to click, and tap twice to double-click. Swipe to scroll. Hold until the phone buzzes, then drag, or let go for a right click.
 - **Trackpad** mode: Slide a finger anywhere to move the pointer, and tap to click where it is. Two fingers scroll, and a two-finger tap is a right click. Tap, then hold and slide to drag. The button with the mode's name switches between the two.
 - **Keys**: Tap ⌃, ⌥, ⇧, or ⌘ to hold it for the next key or click. ⌘ and then C on the keyboard copies.
+- **Paste from this device**: In the shortcuts menu (the lightning bolt). It pastes your phone's text on the Mac.
 - **Turn the phone sideways** for a larger picture. It turns even though the rest of the app stays upright.
 
-The picture gets smaller and coarser on a slow connection to keep up with what is happening now. It never plays back old pictures. If the connection drops, it reconnects by itself, and lets go of any key or button you were holding.
+The picture is video where the browser can play it, which needs an `https` address, `localhost`, or the app. Elsewhere it is a series of photos, and uses more data. The picture gets smaller and coarser on a slow connection to keep up with what is happening now. It never plays back old pictures. If the connection drops, it reconnects by itself, and lets go of any key or button you were holding.
 
 ## Who can use it
 

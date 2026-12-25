@@ -61,6 +61,7 @@ describe("remote screen stream", () => {
       onEvent: vi.fn(),
       onConnectedChange: vi.fn(),
       onEnd: vi.fn(),
+      onFrozen: vi.fn(),
       onUnauthorized: vi.fn(),
     };
     const stream = createRemoteScreenStream(

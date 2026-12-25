@@ -108,7 +108,7 @@ async function prepareStreamScripts() {
       ],
       [
         "packages/client-runtime/src/remoteScreen",
-        ["painter.ts", "stream.ts", "touchGestures.ts", "view.ts", "viewer.ts"],
+        ["painter.ts", "stream.ts", "touchGestures.ts", "view.ts", "videoDecoder.ts", "viewer.ts"],
         generateScreenStreamScript,
       ],
     ]) {

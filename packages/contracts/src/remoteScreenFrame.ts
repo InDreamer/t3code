@@ -12,8 +12,12 @@ export const RemoteScreenClose = {
   stopped: 4410,
 } as const;
 
+/** Longer text stays where it was copied. Keep in step with `native/remote-screen/Clipboard.swift`. */
+export const REMOTE_SCREEN_CLIPBOARD_MAX_LENGTH = 200_000;
+
 export interface RemoteScreenFrame {
-  readonly codec: "jpeg";
+  /** `h264` is Annex B: every picture needs the ones since the last keyframe. */
+  readonly codec: "jpeg" | "h264";
   readonly keyframe: boolean;
   readonly width: number;
   readonly height: number;
@@ -24,13 +28,15 @@ export interface RemoteScreenFrame {
 }
 
 const FRAME_HEADER_BYTES = 18;
+const CODECS = [undefined, "jpeg", "h264"] as const;
 
 /** Reads the header the helper writes in `native/remote-screen/Protocol.swift`. */
 export function readRemoteScreenFrame(message: Uint8Array): RemoteScreenFrame | null {
-  if (message.byteLength <= FRAME_HEADER_BYTES || message[0] !== 1) return null;
+  const codec = CODECS[message[0] ?? 0];
+  if (message.byteLength <= FRAME_HEADER_BYTES || codec === undefined) return null;
   const header = new DataView(message.buffer, message.byteOffset, FRAME_HEADER_BYTES);
   return {
-    codec: "jpeg",
+    codec,
     keyframe: (header.getUint8(1) & 1) !== 0,
     width: header.getUint16(2),
     height: header.getUint16(4),

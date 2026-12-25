@@ -6052,7 +6052,6 @@
   "3ecee35706900e10": "Trackpad",
   "65cdeff77a700d8c": "Pulsar en el Mac",
   "5f7fd60d306abde2": "Atajos",
-  "18e2799d5e659cd9": "Mostrar toda la pantalla",
   "46edecc2189d4076": "Opciones de vista",
   "f19f215c428c4c43": "Cerrar la pantalla remota",
   "397ec9636bdf6659": "Pantalla remota",
@@ -6064,5 +6063,9 @@
   "3d3b18410c05ae12": "Abrir la pantalla",
   "3eb244c59157fcf7": "Permitir la grabación de pantalla",
   "6d8b2041f30b9597": "macOS lo pregunta en el propio Mac.",
-  "42b591b5db166e9a": "Permitir el ratón y el teclado"
+  "42b591b5db166e9a": "Permitir el ratón y el teclado",
+  "ef819b6b6e11aa8e": "Pegar desde este dispositivo",
+  "ed8d5db95359cff4": "Restablecer zoom",
+  "58300dc3ff459b49": "Pantalla completa",
+  "b08a92ce8c79748a": "Una ventana"
 }
