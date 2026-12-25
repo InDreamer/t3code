@@ -13,6 +13,7 @@ import {
   clampView,
   FIT_VIEW,
   followPointer,
+  keepPictureSize,
   pictureOrigin,
   pictureSize,
   pinchView,
@@ -167,8 +168,21 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
     },
   });
 
+  const touchScreen = matchMedia("(pointer: coarse)").matches;
   const resizeObserver = new ResizeObserver(() => {
+    const previous = box;
     box = { width: container.clientWidth, height: container.clientHeight };
+    // Only a software keyboard changes the height alone. Sideways it leaves a strip, where the
+    // whole picture would be too small to read: keep its size, and show what is typed into.
+    if (touchScreen && canvas.width > 0 && previous.width === box.width) {
+      view = keepPictureSize(
+        previous,
+        box,
+        { width: canvas.width, height: canvas.height },
+        view,
+        pointer,
+      );
+    }
     layout();
   });
   resizeObserver.observe(container);

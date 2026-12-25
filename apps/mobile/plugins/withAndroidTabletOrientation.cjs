@@ -10,8 +10,14 @@ const ORIENTATION_METHODS = `
     applyTabletOrientation()
   }
 
+  private var isTabletWidth: Boolean? = null
+
   private fun applyTabletOrientation() {
-    requestedOrientation = if (resources.configuration.smallestScreenWidthDp >= 600) {
+    val tabletWidth = resources.configuration.smallestScreenWidthDp >= 600
+    // Rotating changes the configuration too, and a screen may have allowed it (allowLandscape).
+    if (tabletWidth == isTabletWidth) return
+    isTabletWidth = tabletWidth
+    requestedOrientation = if (tabletWidth) {
       ActivityInfo.SCREEN_ORIENTATION_FULL_USER
     } else {
       ActivityInfo.SCREEN_ORIENTATION_PORTRAIT

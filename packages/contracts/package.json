@@ -18,6 +18,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./remote-screen-frame": {
+      "types": "./src/remoteScreenFrame.ts",
+      "import": "./src/remoteScreenFrame.ts"
     }
   },
   "scripts": {

@@ -10,7 +10,7 @@ import {
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { AuthScreenOperateScope, THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
@@ -58,6 +58,7 @@ import { usePaCreatableEngines } from "../pa/paRosterStore";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentsWithScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
@@ -297,6 +298,19 @@ export function CommandPalette(props: {
     useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
     triageEnvironmentId !== null &&
     serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
+  const screenOperators = useEnvironmentsWithScope(environments, AuthScreenOperateScope);
+  const screenEnvironmentIds = useMemo(
+    () =>
+      searchEnvironmentIds.filter((environmentId) => {
+        const config = serverConfigs.get(environmentId);
+        return (
+          config?.environment.capabilities.remoteScreen === true &&
+          config.settings.enableRemoteScreen &&
+          screenOperators.has(environmentId)
+        );
+      }),
+    [searchEnvironmentIds, serverConfigs, screenOperators],
+  );
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const contentMatchByKey = new Map(
     search.matches
@@ -380,6 +394,17 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsArchive"),
       },
     ];
+    for (const environmentId of screenEnvironmentIds) {
+      actions.push({
+        key: `screen:${environmentId}`,
+        kind: "action",
+        title: gt("Open the screen of {name}", {
+          name: savedConnectionsById[environmentId]?.environmentLabel ?? "Mac",
+        }),
+        searchTerms: ["remote screen", "mac", "desktop", "control", "mouse", "view"],
+        run: () => navigation.navigate("EnvironmentScreen", { environmentId }),
+      });
+    }
     if (canTriage) {
       const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
       actions.push({
@@ -521,6 +546,7 @@ export function CommandPalette(props: {
     activeThreadRef,
     environments.length,
     canTriage,
+    screenEnvironmentIds,
     canCreateBot,
     canShareWithGuest,
     navigation,

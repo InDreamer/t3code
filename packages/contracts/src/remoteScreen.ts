@@ -5,18 +5,6 @@ import { NonNegativeInt } from "./baseSchemas.ts";
 /** Serves the Mac's screen to one viewer, and takes that viewer's mouse and keyboard. */
 export const REMOTE_SCREEN_BASE_PATH = "/api/remote-screen";
 
-/** Why the server closed a viewer that was connected. Any other code means "try again". */
-export const RemoteScreenClose = {
-  /** The setting is off, or was turned off while someone watched. */
-  disabled: 4403,
-  /** The host has no helper, or macOS is too old for it. */
-  unavailable: 4404,
-  /** Another device started watching; two viewers would fight over one pointer. */
-  replaced: 4409,
-  /** Someone at the Mac pressed Stop Sharing. */
-  stopped: 4410,
-} as const;
-
 export const RemoteScreenPermission = Schema.Literals(["screenRecording", "accessibility"]);
 export type RemoteScreenPermission = typeof RemoteScreenPermission.Type;
 
@@ -128,31 +116,3 @@ export const RemoteScreenEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("pulse"), sequence: NonNegativeInt }),
 ]);
 export type RemoteScreenEvent = typeof RemoteScreenEvent.Type;
-
-export interface RemoteScreenFrame {
-  readonly codec: "jpeg";
-  readonly keyframe: boolean;
-  readonly width: number;
-  readonly height: number;
-  readonly sequence: number;
-  /** The Mac's clock, in milliseconds. */
-  readonly capturedAt: number;
-  readonly data: Uint8Array;
-}
-
-const FRAME_HEADER_BYTES = 18;
-
-/** Reads the header the helper writes in `native/remote-screen/Protocol.swift`. */
-export function readRemoteScreenFrame(message: Uint8Array): RemoteScreenFrame | null {
-  if (message.byteLength <= FRAME_HEADER_BYTES || message[0] !== 1) return null;
-  const header = new DataView(message.buffer, message.byteOffset, FRAME_HEADER_BYTES);
-  return {
-    codec: "jpeg",
-    keyframe: (header.getUint8(1) & 1) !== 0,
-    width: header.getUint16(2),
-    height: header.getUint16(4),
-    sequence: header.getUint32(6),
-    capturedAt: header.getFloat64(10),
-    data: message.subarray(FRAME_HEADER_BYTES),
-  };
-}

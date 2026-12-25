@@ -8,6 +8,8 @@ import { msg } from "gt-i18n";
 import type { RemoteScreenEnd } from "./stream.ts";
 import type { RemoteScreenKey } from "./viewer.ts";
 
+export type { RemoteScreenEnd };
+
 /** What a viewer's surroundings show about the session, apart from the picture itself. */
 export interface RemoteScreenSession {
   readonly status: "connecting" | "live";

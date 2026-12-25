@@ -116,3 +116,16 @@ export function followPointer(box: Size, picture: Size, view: View, pointer: Poi
     },
   });
 }
+
+/** The view that shows the picture as large in `after` as it was in `before`, around `pointer`. */
+export function keepPictureSize(
+  before: Size,
+  after: Size,
+  picture: Size,
+  view: View,
+  pointer: Point,
+): View {
+  const zoom = pictureSize(before, picture, view.zoom).width / pictureSize(after, picture, 1).width;
+  const next = clampView(after, picture, { zoom, center: view.center });
+  return followPointer(after, picture, next, pointer);
+}

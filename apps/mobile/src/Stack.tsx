@@ -109,6 +109,7 @@ import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsCl
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
 import { SettingsAuthRouteScreen } from "./features/settings/SettingsAuthRouteScreen";
+import { RemoteScreenRouteScreen } from "./features/remote-screen/RemoteScreenRouteScreen";
 import { SettingsEnvironmentDetailRouteScreen } from "./features/settings/SettingsEnvironmentDetailRouteScreen";
 import {
   SettingsIssueTrackerRouteScreen,
@@ -779,6 +780,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
     ThreadLocalPreview: createNativeStackScreen({
       screen: LocalPreviewRouteScreen,
       linking: "environments/:environmentId/local-preview",
+      options: immersiveRoute({ fullWidth: true }),
+    }),
+    EnvironmentScreen: createNativeStackScreen({
+      screen: RemoteScreenRouteScreen,
+      linking: "environments/:environmentId/screen",
       options: immersiveRoute({ fullWidth: true }),
     }),
     ThreadReview: createNativeStackScreen({

@@ -1,11 +1,10 @@
 // @effect-diagnostics globalTimers:off globalDate:off - This browser and WebView transport runs without an Effect runtime.
+import type { RemoteScreenEvent, RemoteScreenInput } from "@t3tools/contracts";
 import {
   readRemoteScreenFrame,
-  type RemoteScreenEvent,
   RemoteScreenClose,
   type RemoteScreenFrame,
-  type RemoteScreenInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/remote-screen-frame";
 
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 
@@ -154,6 +153,8 @@ export function createRemoteScreenStream(
     send,
     drawn: (sequence) => {
       drawnSequence = Math.max(drawnSequence, sequence);
+      // A busy stream is always one picture behind; only standing still counts as frozen.
+      behindSince = null;
       send({ type: "ack", sequence });
     },
     stop: () => {

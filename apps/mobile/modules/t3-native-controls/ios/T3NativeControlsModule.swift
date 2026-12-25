@@ -189,6 +189,22 @@ public final class T3NativeControlsModule: Module {
     dismissFilePresentation(identifier: identifier)
   }
 
+  /// Lets a phone turn sideways while one screen shows, then turns it back.
+  @JS
+  @MainActor
+  func allowLandscape(allowed: Bool) async {
+    T3WorkspaceOrientationSubscriber.allowsLandscape = allowed
+    for case let windowScene as UIWindowScene in UIApplication.shared.connectedScenes {
+      for window in windowScene.windows {
+        var controller = window.rootViewController
+        while let current = controller {
+          current.setNeedsUpdateOfSupportedInterfaceOrientations()
+          controller = current.presentedViewController
+        }
+      }
+    }
+  }
+
   // Rotates the interface without Simulator menu UI scripting, which CI
   // runners cannot perform (osascript is denied Accessibility access there).
   @JS

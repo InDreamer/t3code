@@ -97,6 +97,18 @@ describe("remote screen touch", () => {
     expect(log).toEqual(["pinch 1.50 25,0"]);
   });
 
+  it("still pinches when the first finger moved before the second landed", () => {
+    const { gestures, log } = setup("direct");
+    gestures.down(1, { x: 0, y: 0 }, 0);
+    gestures.move(1, { x: 10, y: 0 });
+    log.length = 0;
+    gestures.down(2, { x: 110, y: 0 }, 50);
+    gestures.move(2, { x: 210, y: 0 });
+    gestures.up(2, 100);
+    gestures.up(1, 110);
+    expect(log).toEqual(["pinch 2.00 50,0"]);
+  });
+
   it("releases a drag the system interrupts", () => {
     const { gestures, log } = setup("direct");
     gestures.down(1, { x: 0, y: 0 }, 0);

@@ -34,6 +34,7 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { ConnectionEnvironmentRow } from "../connection/ConnectionEnvironmentRow";
 import { EnvironmentRoutesSection } from "./EnvironmentRoutesSection";
 import { OutdatedServerUpdateSection } from "./OutdatedServerUpdateSection";
+import { RemoteScreenSection } from "./RemoteScreenSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -246,6 +247,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   : gt("This connection does not have permission to manage the environment.")}
               </Text>
             ) : null}
+            <RemoteScreenSection environmentId={environmentId} connected={connected} />
             {error ? (
               <Text selectable className="px-2 text-sm text-danger-foreground">
                 {error}

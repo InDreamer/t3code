@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { clampView, FIT_VIEW, followPointer, pinchView, toFraction } from "./view.ts";
+import {
+  clampView,
+  FIT_VIEW,
+  followPointer,
+  keepPictureSize,
+  pinchView,
+  toFraction,
+} from "./view.ts";
 
 const picture = { width: 1600, height: 900 };
 const phone = { width: 400, height: 800 };
@@ -48,5 +55,14 @@ describe("remote screen view", () => {
     const zoomed = { zoom: 5, center: { x: 0.5, y: 0.5 } };
     expect(followPointer(phone, picture, zoomed, { x: 0.55, y: 0.5 })).toEqual(zoomed);
     expect(followPointer(phone, picture, zoomed, { x: 0.8, y: 0.5 }).center.x).toBeCloseTo(0.72);
+  });
+
+  it("keeps the picture's size around the pointer while a keyboard is up", () => {
+    const sideways = { width: 800, height: 360 };
+    const strip = { width: 800, height: 120 };
+    const typing = keepPictureSize(sideways, strip, picture, FIT_VIEW, { x: 0.5, y: 0.9 });
+    expect(typing.zoom).toBeCloseTo(3);
+    expect(typing.center.y).toBeCloseTo(0.9 - 0.8 / 6);
+    expect(keepPictureSize(strip, sideways, picture, typing, { x: 0.5, y: 0.9 })).toEqual(FIT_VIEW);
   });
 });

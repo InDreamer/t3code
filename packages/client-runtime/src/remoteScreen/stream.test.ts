@@ -123,6 +123,19 @@ describe("remote screen stream", () => {
     stream.stop();
   });
 
+  it("keeps a busy stream, which is always a picture behind", () => {
+    const { stream, socket } = connect();
+    socket().open();
+    socket().frame(1);
+    for (let sequence = 2; sequence < 40; sequence++) {
+      socket().frame(sequence);
+      stream.drawn(sequence - 1);
+      vi.advanceTimersByTime(500);
+    }
+    expect(FakeSocket.all).toHaveLength(1);
+    stream.stop();
+  });
+
   it("reports why the server ended it, and does not fight its way back", () => {
     const { events, socket } = connect();
     socket().open();

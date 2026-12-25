@@ -3,6 +3,7 @@ package expo.modules.t3nativecontrols
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -18,6 +19,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.net.URI
 
+private const val TABLET_WIDTH_DP = 600
+
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
 
@@ -32,6 +35,18 @@ class T3NativeControlsModule : Module() {
       val window = appContext.currentActivity?.window ?: return@AsyncFunction
       val controller = WindowCompat.getInsetsController(window, window.decorView)
       controller.isAppearanceLightNavigationBars = light
+    }.runOnQueue(Queues.MAIN)
+
+    // Lets a phone turn sideways while one screen shows. MainActivity keeps phones in portrait and
+    // chooses again on the next fold.
+    AsyncFunction("allowLandscape") { allowed: Boolean ->
+      val activity = appContext.currentActivity ?: return@AsyncFunction
+      if (activity.resources.configuration.smallestScreenWidthDp >= TABLET_WIDTH_DP) return@AsyncFunction
+      activity.requestedOrientation = if (allowed) {
+        ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+      } else {
+        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+      }
     }.runOnQueue(Queues.MAIN)
 
     Function("is24HourFormat") {

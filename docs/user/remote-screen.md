@@ -8,7 +8,7 @@ The Mac needs macOS 14 or later and the T3 Code desktop app. Other computers can
 
 1. On the Mac, open **Settings → Sharing & access** and turn on **Remote screen**. It is off by default.
 2. macOS asks for two permissions, **Screen & System Audio Recording** and **Accessibility**. The setting lists what is missing; choose **Ask on the Mac** and turn on T3 Code in the pane that opens. Do this while you are at the Mac: nobody can answer for you from a distance.
-3. On the other device, open the command palette and choose **Open the screen of** your Mac, or use **Open** next to the setting.
+3. On the other device, open the command palette and choose **Open the screen of** your Mac, or use **Open** next to the setting. On a phone, both are also under **Settings → Environments** in that Mac's entry.
 
 A device you paired before this feature existed has no permission for it. Pair it again, and check **View and control the screen** under **Permissions** if you chose them yourself.
 
@@ -17,6 +17,13 @@ A device you paired before this feature existed has no permission for it. Pair i
 - **Mouse and keyboard**: Click, drag, scroll, and type as usual. Characters arrive as you typed them, whatever keyboard layout the Mac uses.
 - **Shortcuts your own computer keeps**: Your browser or system takes some keys, such as ⌘W and ⌘Tab, for itself. Press them from the **Shortcuts** menu instead.
 - **Zoom**: Pinch on a trackpad or touchscreen, or hold Control and scroll. **Show the whole screen** resets it.
+
+On a phone or tablet:
+
+- **Tap** mode: Tap to click, and tap twice to double-click. Swipe to scroll. Hold until you feel a tap back, then drag, or let go for a right click.
+- **Trackpad** mode: Slide a finger anywhere to move the pointer, and tap to click where it is. Two fingers scroll, and a two-finger tap is a right click. Tap, then hold and slide to drag. The button with the mode's name switches between the two.
+- **Keys**: Tap ⌃, ⌥, ⇧, or ⌘ to hold it for the next key or click. ⌘ and then C on the keyboard copies.
+- **Turn the phone sideways** for a larger picture. It turns even though the rest of the app stays upright.
 
 The picture gets smaller and coarser on a slow connection to keep up with what is happening now. It never plays back old pictures. If the connection drops, it reconnects by itself, and lets go of any key or button you were holding.
 

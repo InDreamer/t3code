@@ -19,7 +19,7 @@ export interface TouchActions {
 
 interface Finger {
   readonly id: number;
-  readonly start: Point;
+  start: Point;
   last: Point;
 }
 
@@ -70,11 +70,15 @@ export class TouchGestures {
 
   down(id: number, at: Point, time: number): void {
     if (this.fingers.length === 2) return;
+    const [first] = this.fingers;
+    if (first !== undefined) first.start = first.last;
     this.fingers.push({ id, start: at, last: at });
     if (this.fingers.length === 2) {
       this.clearHold();
       if (this.phase === "dragging") this.actions.drag("end", this.fingers[0]!.last, 0, 0);
-      this.phase = this.phase === "pressed" ? "two" : "spent";
+      // Fingers seldom land together, and the first may already be moving when the second does.
+      if (this.phase === "moving") this.pressedAt = Number.NEGATIVE_INFINITY;
+      this.phase = this.phase === "pressed" || this.phase === "moving" ? "two" : "spent";
       return;
     }
     this.phase = "pressed";

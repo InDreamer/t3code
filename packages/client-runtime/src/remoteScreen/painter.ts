@@ -29,7 +29,10 @@ export function createRemoteScreenPainter(
   const decode = (frame: RemoteScreenFrame) => {
     busy = true;
     void createImageBitmap(new Blob([frame.data as BlobPart], { type: "image/jpeg" }))
-      .then((bitmap) => {
+      .then(async (bitmap) => {
+        // Drawing and acking only as fast as the page repaints: WebKit queues canvas drawing in
+        // another process, and a queue it cannot keep up with delays the picture by seconds.
+        await new Promise(requestAnimationFrame);
         draw(bitmap, frame);
         bitmap.close();
       })
