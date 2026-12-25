@@ -96,6 +96,16 @@ const isPaste = (event: KeyboardEvent) =>
 /** Shows a Mac's screen in `container` and turns input there into the Mac's own. */
 export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): RemoteScreenViewer {
   const { container } = options;
+  // Fingers also land on the bars around the picture, most of an upright phone.
+  const surface = document.createElement("div");
+  Object.assign(surface.style, {
+    position: "absolute",
+    inset: "0",
+    touchAction: "none",
+    userSelect: "none",
+    webkitUserSelect: "none",
+    webkitTouchCallout: "none",
+  });
   const canvas = document.createElement("canvas");
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", options.labels.screen);
@@ -104,11 +114,8 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
     left: "0",
     top: "0",
     transformOrigin: "0 0",
-    touchAction: "none",
-    userSelect: "none",
-    webkitUserSelect: "none",
-    webkitTouchCallout: "none",
   });
+  surface.append(canvas);
   // Focus must not scroll the page, and 16px keeps iOS from zooming in on it.
   const input = document.createElement("textarea");
   input.setAttribute("aria-label", options.labels.keyboard);
@@ -129,7 +136,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
     fontSize: "16px",
     pointerEvents: "none",
   });
-  container.append(canvas, input);
+  container.append(surface, input);
 
   let stopped = false;
   let live = false;
@@ -467,7 +474,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
 
   const onPointerDown = (event: PointerEvent) => {
     event.preventDefault();
-    canvas.setPointerCapture(event.pointerId);
+    surface.setPointerCapture(event.pointerId);
     if (event.pointerType === "touch") {
       gestures.down(event.pointerId, localPoint(event), event.timeStamp);
       return;
@@ -638,13 +645,13 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
   };
 
   const preventDefault = (event: Event) => event.preventDefault();
-  canvas.addEventListener("pointerdown", onPointerDown);
-  canvas.addEventListener("pointermove", onPointerMove);
-  canvas.addEventListener("pointerup", onPointerUp);
-  canvas.addEventListener("pointercancel", onPointerCancel);
-  canvas.addEventListener("wheel", onWheel, { passive: false });
-  canvas.addEventListener("mousedown", preventDefault);
-  canvas.addEventListener("contextmenu", preventDefault);
+  surface.addEventListener("pointerdown", onPointerDown);
+  surface.addEventListener("pointermove", onPointerMove);
+  surface.addEventListener("pointerup", onPointerUp);
+  surface.addEventListener("pointercancel", onPointerCancel);
+  surface.addEventListener("wheel", onWheel, { passive: false });
+  surface.addEventListener("mousedown", preventDefault);
+  surface.addEventListener("contextmenu", preventDefault);
   input.addEventListener("keydown", onKeyDown);
   input.addEventListener("keyup", onKeyUp);
   input.addEventListener("input", onInput);
@@ -691,7 +698,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
       resizeObserver.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("blur", onLeave);
-      canvas.remove();
+      surface.remove();
       input.remove();
     },
   };

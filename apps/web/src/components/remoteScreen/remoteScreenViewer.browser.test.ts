@@ -136,7 +136,7 @@ it("acks a picture once drawn, and clicks where the pointer is on the Mac", asyn
   const { canvas, input, take } = screen;
   expect(take()).toEqual([{ type: "ack", sequence: 1 }]);
   const at = { bubbles: true, pointerId: 1, pointerType: "mouse", clientX: 200, clientY: 50 };
-  canvas.setPointerCapture = () => undefined;
+  canvas.parentElement!.setPointerCapture = () => undefined;
   canvas.dispatchEvent(new PointerEvent("pointerdown", { ...at, button: 0, buttons: 1 }));
   canvas.dispatchEvent(new PointerEvent("pointerup", { ...at, button: 0, buttons: 0 }));
   expect(take()).toMatchObject([
@@ -149,6 +149,21 @@ it("acks a picture once drawn, and clicks where the pointer is on the Mac", asyn
     new PointerEvent("pointerdown", { ...at, clientX: 20, button: 0, buttons: 1 }),
   );
   expect(take()).toEqual([]);
+});
+
+it("takes trackpad taps beside the picture too", async () => {
+  using screen = await connect({ touchMode: "trackpad" });
+  const { take } = screen;
+  take();
+  const beside = document.elementFromPoint(20, 50)!;
+  beside.setPointerCapture = () => undefined;
+  const at = { bubbles: true, pointerId: 1, pointerType: "touch", clientX: 20, clientY: 50 };
+  beside.dispatchEvent(new PointerEvent("pointerdown", at));
+  beside.dispatchEvent(new PointerEvent("pointerup", at));
+  expect(take()).toMatchObject([
+    { type: "pointer", action: "down", x: 0.5, y: 0.5, button: "left" },
+    { type: "pointer", action: "up", x: 0.5, y: 0.5, button: "left" },
+  ]);
 });
 
 it("sends keys as keys, and text the keyboard composed as text", async () => {
@@ -205,7 +220,7 @@ it("lets go of a held key and button when the viewer loses focus or stops", asyn
   using screen = await connect();
   const { viewer, canvas, input, take } = screen;
   take();
-  canvas.setPointerCapture = () => undefined;
+  canvas.parentElement!.setPointerCapture = () => undefined;
   const at = { bubbles: true, pointerId: 1, pointerType: "mouse", clientX: 200, clientY: 50 };
   canvas.dispatchEvent(new PointerEvent("pointerdown", { ...at, button: 0, buttons: 1 }));
   input.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowDown", key: "ArrowDown" }));
