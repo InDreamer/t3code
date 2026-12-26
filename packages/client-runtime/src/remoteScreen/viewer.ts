@@ -157,6 +157,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
   /** The server ended it for a reason only the user can change. */
   let ended = false;
   let video = false;
+  let videoSupported = false;
 
   const setLive = (next: boolean) => {
     if (live === next) return;
@@ -223,6 +224,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
     releaseInput();
     stream?.stop();
     stream = null;
+    painter.disconnected();
     if (retryTimer !== null) clearTimeout(retryTimer);
     retryTimer = null;
     setLive(false);
@@ -268,6 +270,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
         },
         onConnectedChange: (connected) => {
           if (!connected) {
+            painter.disconnected();
             releaseInput();
             setLive(false);
             return;
@@ -295,7 +298,11 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
   // Nobody watches a hidden page, so the Mac stops capturing until it shows again.
   const onVisibility = () => {
     if (document.hidden) disconnect();
-    else if (!ended) connect();
+    else if (!ended) {
+      // iOS takes the decoder from an app in the background, which says nothing about H.264 here.
+      video = videoSupported;
+      connect();
+    }
   };
   document.addEventListener("visibilitychange", onVisibility);
 
@@ -667,6 +674,7 @@ export function createRemoteScreenViewer(options: RemoteScreenViewerOptions): Re
   options.onStatus("connecting");
   connect();
   void supportsRemoteScreenVideo().then((supported) => {
+    videoSupported = supported;
     if (supported && !stopped) useVideo(true);
   });
 

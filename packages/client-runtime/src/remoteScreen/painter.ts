@@ -4,6 +4,8 @@ import { RemoteScreenVideo } from "./videoDecoder.ts";
 
 export interface RemoteScreenPainter {
   readonly paint: (frame: RemoteScreenFrame) => void;
+  /** The connection is gone; the next one starts over with a keyframe and a new decoder. */
+  readonly disconnected: () => void;
   readonly stop: () => void;
 }
 
@@ -78,6 +80,7 @@ export function createRemoteScreenPainter(
       else if (decoding) waiting = frame;
       else decode(frame);
     },
+    disconnected: () => video.stop(),
     stop: () => {
       stopped = true;
       waiting = null;

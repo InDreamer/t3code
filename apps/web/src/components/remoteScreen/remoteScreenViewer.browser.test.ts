@@ -41,13 +41,20 @@ async function pictureMessage(sequence: number): Promise<ArrayBuffer> {
 /** An H.264 decoder; test browsers come without one. `fails` breaks on the first picture. */
 const fakeDecoder = (fails: boolean) => {
   const configured: string[] = [];
-  return class {
+  return class FakeDecoder {
     static isConfigSupported = () => Promise.resolve({ supported: true });
     static readonly configured = configured;
+    /** The system takes the decoder away, as iOS does from an app in the background. */
+    static takeAway = () => undefined as void;
     state = "unconfigured";
     private readonly callbacks: VideoDecoderInit;
     constructor(callbacks: VideoDecoderInit) {
       this.callbacks = callbacks;
+      FakeDecoder.takeAway = () => {
+        if (this.state === "closed") return;
+        this.state = "closed";
+        callbacks.error(new DOMException("gone", "OperationError"));
+      };
     }
     configure({ codec }: VideoDecoderConfig) {
       this.state = "configured";
@@ -258,6 +265,32 @@ it("goes back to JPEG when the decoder fails", async () => {
   socket.dispatchEvent(new MessageEvent("message", { data: await pictureMessage(4) }));
   await vi.waitFor(() => expect(take()).toEqual([{ type: "ack", sequence: 4 }]));
 });
+
+it.each(["before", "after"])(
+  "asks for video again when the decoder was lost just %s the page was hidden",
+  async (order) => {
+    const decoder = fakeDecoder(false);
+    using screen = await connect({}, decoder);
+    const { socket, take } = screen;
+    await vi.waitFor(() => expect(take()).toContainEqual({ type: "codec", codec: "h264" }));
+    socket.dispatchEvent(new MessageEvent("message", { data: videoMessage(2, true) }));
+    await vi.waitFor(() => expect(take()).toEqual([{ type: "ack", sequence: 2 }]));
+
+    using hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    if (order === "before") decoder.takeAway();
+    document.dispatchEvent(new Event("visibilitychange"));
+    if (order === "after") decoder.takeAway();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(FakeSocket.current).not.toBe(socket));
+
+    const next = FakeSocket.current;
+    next.dispatchEvent(new Event("open"));
+    expect(next.sent).toEqual([{ type: "codec", codec: "h264" }]);
+    next.dispatchEvent(new MessageEvent("message", { data: videoMessage(1, true) }));
+    await vi.waitFor(() => expect(next.sent).toContainEqual({ type: "ack", sequence: 1 }));
+  },
+);
 
 it("pastes this device's clipboard, unless the Mac's copy is newer", async () => {
   const onClipboard = vi.fn();
